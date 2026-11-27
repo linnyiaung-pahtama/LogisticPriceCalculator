@@ -6,6 +6,9 @@ import datetime
 import calendar
 import time
 import random
+import smtplib
+import traceback
+from email.message import EmailMessage
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, UploadFile, File, Query, Depends, status
 from fastapi.middleware.cors import CORSMiddleware
@@ -2093,6 +2096,39 @@ async def get_rate_cart_logs(location: str, user: dict = Depends(get_current_use
     except Exception as e: raise HTTPException(status_code=500, detail=f"Error fetching rate cart logs: {str(e)}")
 
 
+# --- Failure Email Notifications ---
+
+def _send_email_sync(subject: str, body: str):
+    host = os.getenv("SMTP_HOST", "smtp.office365.com")
+    port = int(os.getenv("SMTP_PORT", "587"))
+    smtp_user = os.getenv("SMTP_USER")
+    smtp_password = os.getenv("SMTP_PASSWORD")
+    sender = os.getenv("SMTP_FROM", smtp_user)
+    recipients = [r.strip() for r in os.getenv("ALERT_EMAIL_TO", "").split(",") if r.strip()]
+
+    if not (smtp_user and smtp_password and recipients):
+        logger.warning("Failure email not sent: SMTP_USER, SMTP_PASSWORD or ALERT_EMAIL_TO is not set in .env")
+        return
+
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = sender
+    msg["To"] = ", ".join(recipients)
+    msg.set_content(body)
+
+    with smtplib.SMTP(host, port, timeout=30) as server:
+        server.starttls()
+        server.login(smtp_user, smtp_password)
+        server.send_message(msg)
+
+async def send_failure_email(subject: str, body: str):
+    """Send an alert email. Never raises: an email failure must not break the caller."""
+    try:
+        await asyncio.to_thread(_send_email_sync, subject, body)
+        logger.info(f"Failure email sent: {subject}")
+    except Exception as e:
+        logger.error(f"Could not send failure email '{subject}': {e}")
+
 # --- Daily Report Logic & Automation ---
 
 async def get_rate_carts_for_date(target_date: str) -> dict:
@@ -2302,7 +2338,7 @@ async def _get_daily_report_data(target_date: str):
         "township_report": township_report_list
     }
 
-async def generate_and_save_daily_report(target_date: str, user_id: int = 30):
+async def generate_and_save_daily_report(target_date: str, user_id: int = 30, notify_on_failure: bool = False):
     try:
         data = await _get_daily_report_data(target_date)
         if not data["item_report"] and not data["township_report"]:
@@ -2369,12 +2405,21 @@ async def generate_and_save_daily_report(target_date: str, user_id: int = 30):
         return data
     except Exception as e:
         logger.error(f"Failed to generate and save daily report for {target_date}: {str(e)}")
+        if notify_on_failure:
+            await send_failure_email(
+                f"[Logistics Price Calculator] Daily report calculation FAILED for {target_date}",
+                f"The scheduled daily report calculation failed.\n\n"
+                f"Target date: {target_date}\n"
+                f"Time: {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}\n"
+                f"Error: {e}\n\n"
+                f"Traceback:\n{traceback.format_exc()}"
+            )
         return None
 
 async def daily_job_generator():
     target_date = datetime.datetime.now().strftime("%Y-%m-%d")
     logger.info(f"Running automated EOD report generation for {target_date}")
-    await generate_and_save_daily_report(target_date)
+    await generate_and_save_daily_report(target_date, notify_on_failure=True)
 
 async def get_or_generate_daily_report(target_date: str):
     conn = await get_logistic_connection()
