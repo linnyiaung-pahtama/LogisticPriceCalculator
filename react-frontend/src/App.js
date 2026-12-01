@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { Trash2, Calculator, Database, FileText, Plus, Edit2, Download, Upload, X, History, Save, FileDown, LogOut, User, Users, List as ListIcon, Search, Clock, CheckCircle, Shield, Calendar, Percent, BarChart2, Key, Activity, ChevronRight, ChevronDown, Filter } from 'lucide-react';
 
-const API_URL = 'http://localhost:8000';
+const API_URL = 'http://app.pahtama.com:8000';
 
 // --- Maintenance Mode ---
 // Flip to true to show the maintenance screen to everyone except admins.
@@ -4035,15 +4035,15 @@ const [overrideDate, setOverrideDate] = useState('');
                                                 <input type="text" placeholder="Filter..." className="w-full mt-1 p-1 border rounded text-xs font-normal text-left" value={dailyReportFilters.cost_per_carton} onChange={(e) => setDailyReportFilters({...dailyReportFilters, cost_per_carton: e.target.value})} />
                                             </th>
                                             <th className="border p-2 text-right text-blue-700">
-                                                <div>Allocated Cost</div>
+                                                <div>Allocated Cost (Carton)</div>
                                                 <input type="text" placeholder="Filter..." className="w-full mt-1 p-1 border rounded text-xs font-normal text-left" value={dailyReportFilters.allocated_cost} onChange={(e) => setDailyReportFilters({...dailyReportFilters, allocated_cost: e.target.value})} />
                                             </th>
                                             <th className="border p-2 text-right text-purple-700">
-                                                <div>Cost per Kg</div>
+                                                <div>Cost per Weight/Volumetric Weight</div>
                                                 <input type="text" placeholder="Filter..." className="w-full mt-1 p-1 border rounded text-xs font-normal text-left" value={dailyReportFilters.cost_per_kg || ''} onChange={(e) => setDailyReportFilters({...dailyReportFilters, cost_per_kg: e.target.value})} />
                                             </th>
                                             <th className="border p-2 text-right text-blue-700">
-                                                <div>Allocated Cost (Weight)</div>
+                                                <div>Allocated Cost (Weight/Volumetric Weight)</div>
                                                 <input type="text" placeholder="Filter..." className="w-full mt-1 p-1 border rounded text-xs font-normal text-left" value={dailyReportFilters.allocated_cost_weight || ''} onChange={(e) => setDailyReportFilters({...dailyReportFilters, allocated_cost_weight: e.target.value})} />
                                             </th>
                                             <th className="border p-2 text-right text-green-700">
@@ -4188,15 +4188,15 @@ const [overrideDate, setOverrideDate] = useState('');
                                                 <input type="text" placeholder="Filter..." className="w-full mt-1 p-1 border rounded text-xs font-normal text-left" value={townshipFilters.cost_per_carton} onChange={(e) => setTownshipFilters({...townshipFilters, cost_per_carton: e.target.value})} />
                                             </th>
                                             <th className="border p-2 text-right text-blue-700">
-                                                <div>Allocated Cost</div>
+                                                <div>Allocated Cost (Carton)</div>
                                                 <input type="text" placeholder="Filter..." className="w-full mt-1 p-1 border rounded text-xs font-normal text-left" value={townshipFilters.allocated_cost} onChange={(e) => setTownshipFilters({...townshipFilters, allocated_cost: e.target.value})} />
                                             </th>
                                             <th className="border p-2 text-right text-purple-700">
-                                                <div>Cost per Kg</div>
+                                                <div>Cost per Weight/Volumetric Weight</div>
                                                 <input type="text" placeholder="Filter..." className="w-full mt-1 p-1 border rounded text-xs font-normal text-left" value={townshipFilters.cost_per_kg || ''} onChange={(e) => setTownshipFilters({...townshipFilters, cost_per_kg: e.target.value})} />
                                             </th>
                                             <th className="border p-2 text-right text-blue-700">
-                                                <div>Allocated Cost (Weight)</div>
+                                                <div>Allocated Cost (Weight/Volumetric Weight)</div>
                                                 <input type="text" placeholder="Filter..." className="w-full mt-1 p-1 border rounded text-xs font-normal text-left" value={townshipFilters.allocated_cost_weight || ''} onChange={(e) => setTownshipFilters({...townshipFilters, allocated_cost_weight: e.target.value})} />
                                             </th>
                                             <th className="border p-2 text-right text-green-700">
@@ -4310,7 +4310,7 @@ const [overrideDate, setOverrideDate] = useState('');
                                                   <input type="text" placeholder="Filter..." className="w-full mt-1 p-1 border rounded text-xs font-normal text-left" value={allocationFilters.unit_cost} onChange={(e) => setAllocationFilters({...allocationFilters, unit_cost: e.target.value})} />
                                               </th>
                                               <th className="border p-2 text-right text-blue-700">
-                                                  <div>Allocated Cost</div>
+                                                  <div>Allocated Cost (Carton)</div>
                                                   <input type="text" placeholder="Filter..." className="w-full mt-1 p-1 border rounded text-xs font-normal text-left" value={allocationFilters.total_cost} onChange={(e) => setAllocationFilters({...allocationFilters, total_cost: e.target.value})} />
                                               </th>
                                           </tr>

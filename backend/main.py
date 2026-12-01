@@ -6258,13 +6258,13 @@ async def export_daily_rate_cut_report(
                 headers = [
                     "BU", "Date", "Branch", "Driver Name", "Principal", "Brand", "Item Code", "Item Name", 
                     "Cartons", "Weight", "Volumetric Weight", "Driver Total (Ctns)", "Driver Total Weight", "Driver Total Volumetric Weight", "Original Driver Total (Ctns)", "Override Ctns", "Total Rate Cart Cost", "Original Rate Cart Cost", "Override Amount", "Cost per Carton",
-                    "Allocated Cost", "Cost per Kg", "Allocated Cost (Weight)", "Sales Amount"
+                    "Allocated Cost (Carton)", "Cost per Weight/Volumetric Weight", "Allocated Cost (Weight/Volumetric Weight)", "Sales Amount"
                 ]
             else:
                 headers = [
                     "Branch", "Date", "Driver Name", "Township", "Customer Code", "Contact Person", 
                     "Customer Total (Ctns)", "Customer Total Weight", "Customer Total Volumetric Weight", "Driver Total (Ctns)", "Driver Total Weight", "Driver Total Volumetric Weight", "Original Driver Total (Ctns)", "Override Ctns", "Total Rate Cart Cost", "Original Rate Cart Cost", "Override Amount", "Total Drop Points",
-                    "Cost per Drop Point", "Cost per Carton", "Allocated Cost", "Cost per Kg", "Allocated Cost (Weight)", "Sales Amount"
+                    "Cost per Drop Point", "Cost per Carton", "Allocated Cost (Carton)", "Cost per Weight/Volumetric Weight", "Allocated Cost (Weight/Volumetric Weight)", "Sales Amount"
                 ]
 
             for col_num, header in enumerate(headers, 1):
