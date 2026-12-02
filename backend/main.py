@@ -2498,7 +2498,8 @@ def _aggregate_reports(daily_datas: List[dict]):
                     "bu": item.get("bu", ""), "branch": item.get("branch", ""), "driver_name": item.get("driver_name", ""),
                     "item_code": item.get("item_code", ""), "item_name": item.get("item_name", ""), 
                     "principal": item.get("principal", ""), "brand": item.get("brand", ""),
-                    "ctns": Decimal("0.0"), "allocated_cost": Decimal("0.0"), "driver_total_ctns": Decimal("0.0"), 
+                    "ctns": Decimal("0.0"), "allocated_cost": Decimal("0.0"), "driver_total_ctns": Decimal("0.0"),
+                    "driver_total_weight": Decimal("0.0"), "driver_total_volumetric_weight": Decimal("0.0"),
                     "weight": Decimal("0.0"), "volumetric_weight": Decimal("0.0"), "allocated_cost_weight": Decimal("0.0"),
                     "override_driver_total_ctns": Decimal(str(item.get("override_driver_total_ctns"))) if item.get("override_driver_total_ctns") is not None else None, 
                     "rate_cart_cost": Decimal(str(item.get("rate_cart_cost", Decimal("0.0")))), 
@@ -2517,6 +2518,8 @@ def _aggregate_reports(daily_datas: List[dict]):
             item_report_dict[i_key]["allocated_cost"] += Decimal(str(item.get("allocated_cost", Decimal("0.0"))))
             item_report_dict[i_key]["sales_amount"] += Decimal(str(item.get("sales_amount", Decimal("0.0"))))
             item_report_dict[i_key]["driver_total_ctns"] += Decimal(str(item.get("driver_total_ctns", Decimal("0.0"))))
+            item_report_dict[i_key]["driver_total_weight"] += Decimal(str(item.get("driver_total_weight", Decimal("0.0"))))
+            item_report_dict[i_key]["driver_total_volumetric_weight"] += Decimal(str(item.get("driver_total_volumetric_weight", Decimal("0.0"))))
             item_report_dict[i_key]["weight"] += Decimal(str(item.get("weight", Decimal("0.0"))))
             item_report_dict[i_key]["volumetric_weight"] += Decimal(str(item.get("volumetric_weight", Decimal("0.0"))))
             item_report_dict[i_key]["allocated_cost_weight"] += Decimal(str(item.get("allocated_cost_weight", Decimal("0.0"))))
@@ -2531,7 +2534,8 @@ def _aggregate_reports(daily_datas: List[dict]):
                     "township": tw.get("township", ""), "customer_code": tw.get("customer_code", ""), 
                     "contact_person": tw.get("contact_person", ""), "ctns": Decimal("0.0"), "allocated_cost": Decimal("0.0"), 
                     "weight": Decimal("0.0"), "volumetric_weight": Decimal("0.0"), "allocated_cost_weight": Decimal("0.0"),
-                    "driver_total_ctns": Decimal("0.0"), 
+                    "driver_total_ctns": Decimal("0.0"),
+                    "driver_total_weight": Decimal("0.0"), "driver_total_volumetric_weight": Decimal("0.0"),
                     "override_driver_total_ctns": Decimal(str(tw.get("override_driver_total_ctns"))) if tw.get("override_driver_total_ctns") is not None else None, 
                     "rate_cart_cost": Decimal(str(tw.get("rate_cart_cost", Decimal("0.0")))), 
                     "override_rate_cart_cost": Decimal(str(tw.get("override_rate_cart_cost"))) if tw.get("override_rate_cart_cost") is not None else None, 
@@ -2549,6 +2553,8 @@ def _aggregate_reports(daily_datas: List[dict]):
             township_report_dict[t_key]["allocated_cost"] += Decimal(str(tw.get("allocated_cost", Decimal("0.0"))))
             township_report_dict[t_key]["sales_amount"] += Decimal(str(tw.get("sales_amount", Decimal("0.0"))))
             township_report_dict[t_key]["driver_total_ctns"] += Decimal(str(tw.get("driver_total_ctns", Decimal("0.0"))))
+            township_report_dict[t_key]["driver_total_weight"] += Decimal(str(tw.get("driver_total_weight", Decimal("0.0"))))
+            township_report_dict[t_key]["driver_total_volumetric_weight"] += Decimal(str(tw.get("driver_total_volumetric_weight", Decimal("0.0"))))
             township_report_dict[t_key]["total_drop_points"] += Decimal(str(tw.get("total_drop_points", Decimal("0.0"))))
             township_report_dict[t_key]["weight"] += Decimal(str(tw.get("weight", Decimal("0.0"))))
             township_report_dict[t_key]["volumetric_weight"] += Decimal(str(tw.get("volumetric_weight", Decimal("0.0"))))
