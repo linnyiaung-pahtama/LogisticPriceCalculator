@@ -2783,6 +2783,285 @@ async def get_daily_rate_cart_report(
     except Exception as e:
         raise HTTPException(status_code=500, detail=f"Error processing daily report: {str(e)}")
 
+# --- Manual Daily Report Recalculation ---
+
+MANUAL_RECALC_MAX_DAYS = 31
+_manual_recalc_lock = asyncio.Lock()
+_RECALC_FILTER_FIELDS = ("branches", "drivers", "principals", "brands", "item_codes")
+_RECALC_FILTER_ROW_KEYS = {
+    "branches": "branch", "drivers": "driver_name", "principals": "principal",
+    "brands": "brand", "item_codes": "item_code",
+}
+
+class DailyReportRecalcRequest(BaseModel):
+    start_date: str
+    end_date: str
+    branches: List[str] = []
+    drivers: List[str] = []
+    principals: List[str] = []
+    brands: List[str] = []
+    item_codes: List[str] = []
+
+_ITEM_REPORT_INSERT = """
+    INSERT INTO Daily_Item_Report
+    (target_date, bu, branch, driver_name, item_code, item_name, principal, brand,
+     ctns, weight, volumetric_weight, allocated_cost, cost_per_carton, cost_per_kg, allocated_cost_weight, driver_total_ctns, driver_total_weight, driver_total_volumetric_weight, rate_cart_cost, override_driver_total_ctns, override_rate_cart_cost, sales_amount, created_at, created_by, edited_at, edited_by)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+"""
+
+_TOWNSHIP_REPORT_INSERT = """
+    INSERT INTO Daily_Township_Report
+    (target_date, branch, driver_name, township, customer_code, contact_person,
+     ctns, weight, volumetric_weight, driver_total_ctns, driver_total_weight, driver_total_volumetric_weight, rate_cart_cost, override_driver_total_ctns, override_rate_cart_cost, cost_per_carton, allocated_cost,
+     cost_per_kg, allocated_cost_weight,
+     total_drop_points, cost_per_drop_point, sales_amount, created_at, created_by, edited_at, edited_by)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+"""
+
+_Q6 = Decimal("0.000001")
+
+def _recalc_db_value(v):
+    """Round Decimals to the DECIMAL(18,6) column scale.
+
+    Unrounded Decimals can carry more than 38 digits of precision, which SQL
+    Server rejects with HY104 'Invalid precision value'.
+    """
+    if isinstance(v, Decimal):
+        v = v.quantize(_Q6)
+        return v if v != 0 else Decimal("0.000000")
+    return v
+
+def _norm(v) -> str:
+    return (v or "").strip().upper()
+
+def _recalc_filter_sets(req: DailyReportRecalcRequest) -> dict:
+    """Non-empty filters as {field: set(normalised values)}."""
+    out = {}
+    for field in _RECALC_FILTER_FIELDS:
+        values = {_norm(v) for v in getattr(req, field) if _norm(v)}
+        if values:
+            out[field] = values
+    return out
+
+def _row_matches_filters(row: dict, filters: dict) -> bool:
+    return all(_norm(row.get(_RECALC_FILTER_ROW_KEYS[f])) in values for f, values in filters.items())
+
+async def _recalc_daily_report_scoped(target_date: str, filters: dict, user_id: int) -> dict:
+    """Recalculate one day and save it.
+
+    With no filters the whole day is replaced. With filters, the (branch, driver)
+    pairs whose item rows match every filter are found (in the fresh calculation
+    and in the rows saved now), and only those pairs' rows are replaced in both
+    tables. A driver's cost per carton / kg depends on all of that driver's items
+    for the day, so a driver is always recalculated in full.
+
+    Never raises: returns {"date", "status", ...}. On failure the day is rolled
+    back and its existing rows stay unchanged.
+    """
+    result = {"date": target_date, "status": "failed", "drivers": 0, "item_rows": 0, "township_rows": 0, "message": ""}
+    try:
+        data = await _get_daily_report_data(target_date)
+    except Exception as e:
+        logger.exception(f"Manual recalc: calculation failed for {target_date}")
+        result["message"] = f"Calculation failed: {e}"
+        return result
+
+    items = data["item_report"]
+    townships = data["township_report"]
+    if not items and not townships:
+        result["status"] = "no_data"
+        result["message"] = "No source data for this date; existing rows left unchanged."
+        return result
+
+    conn = await get_logistic_connection()
+    try:
+        cursor = await conn.cursor()
+        pairs = None
+        if filters:
+            await cursor.execute(
+                "SELECT branch, driver_name, principal, brand, item_code FROM Daily_Item_Report WHERE target_date = ?",
+                (target_date,),
+            )
+            stored = [
+                {"branch": r[0], "driver_name": r[1], "principal": r[2], "brand": r[3], "item_code": r[4]}
+                for r in await cursor.fetchall()
+            ]
+            pairs = {
+                (_norm(r["branch"]), _norm(r["driver_name"]))
+                for r in list(items) + stored
+                if _row_matches_filters(r, filters)
+            }
+            if not pairs:
+                result["status"] = "no_match"
+                result["message"] = "Nothing matched the selected filters on this date."
+                return result
+            items = [it for it in items if (_norm(it["branch"]), _norm(it["driver_name"])) in pairs]
+            townships = [tw for tw in townships if (_norm(tw["branch"]), _norm(tw["driver_name"])) in pairs]
+            result["drivers"] = len(pairs)
+        else:
+            result["drivers"] = len({(_norm(it["branch"]), _norm(it["driver_name"])) for it in items})
+
+        now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        await cursor.execute("SELECT TOP 1 created_at, created_by FROM Daily_Item_Report WHERE target_date = ?", (target_date,))
+        existing = await cursor.fetchone()
+        if existing:
+            created_at = existing[0] or now_str
+            created_by = existing[1] or user_id
+            edited_at, edited_by = now_str, user_id
+        else:
+            created_at, created_by = now_str, user_id
+            edited_at, edited_by = None, None
+
+        if pairs is None:
+            await cursor.execute("DELETE FROM Daily_Item_Report WHERE target_date = ?", (target_date,))
+            await cursor.execute("DELETE FROM Daily_Township_Report WHERE target_date = ?", (target_date,))
+        else:
+            for branch, driver in pairs:
+                for table in ("Daily_Item_Report", "Daily_Township_Report"):
+                    await cursor.execute(
+                        f"DELETE FROM {table} WHERE target_date = ? "
+                        f"AND UPPER(LTRIM(RTRIM(branch))) = ? AND UPPER(LTRIM(RTRIM(driver_name))) = ?",
+                        (target_date, branch, driver),
+                    )
+
+        item_params = [tuple(_recalc_db_value(v) for v in (
+            target_date, it.get("bu", ""), it.get("branch", ""), it.get("driver_name", ""),
+            it.get("item_code", ""), it.get("item_name", ""), it.get("principal", ""), it.get("brand", ""),
+            it.get("ctns", Decimal("0.0")), it.get("weight", Decimal("0.0")), it.get("volumetric_weight", Decimal("0.0")),
+            it.get("allocated_cost", Decimal("0.0")), it.get("cost_per_carton", Decimal("0.0")),
+            it.get("cost_per_kg", Decimal("0.0")), it.get("allocated_cost_weight", Decimal("0.0")),
+            it.get("driver_total_ctns", Decimal("0.0")), it.get("driver_total_weight", Decimal("0.0")),
+            it.get("driver_total_volumetric_weight", Decimal("0.0")), it.get("rate_cart_cost", Decimal("0.0")),
+            it.get("override_driver_total_ctns"), it.get("override_rate_cart_cost"),
+            it.get("sales_amount", Decimal("0.0")), created_at, created_by, edited_at, edited_by,
+        )) for it in items]
+        township_params = [tuple(_recalc_db_value(v) for v in (
+            target_date, tw.get("branch", ""), tw.get("driver_name", ""), tw.get("township", ""),
+            tw.get("customer_code", ""), tw.get("contact_person", ""),
+            tw.get("ctns", Decimal("0.0")), tw.get("weight", Decimal("0.0")), tw.get("volumetric_weight", Decimal("0.0")),
+            tw.get("driver_total_ctns", Decimal("0.0")), tw.get("driver_total_weight", Decimal("0.0")),
+            tw.get("driver_total_volumetric_weight", Decimal("0.0")), tw.get("rate_cart_cost", Decimal("0.0")),
+            tw.get("override_driver_total_ctns"), tw.get("override_rate_cart_cost"),
+            tw.get("cost_per_carton", Decimal("0.0")), tw.get("allocated_cost", Decimal("0.0")),
+            tw.get("cost_per_kg", Decimal("0.0")), tw.get("allocated_cost_weight", Decimal("0.0")),
+            tw.get("total_drop_points", Decimal("0.0")), tw.get("cost_per_drop_point", Decimal("0.0")),
+            tw.get("sales_amount", Decimal("0.0")), created_at, created_by, edited_at, edited_by,
+        )) for tw in townships]
+
+        if item_params:
+            await cursor.executemany(_ITEM_REPORT_INSERT, item_params)
+        if township_params:
+            await cursor.executemany(_TOWNSHIP_REPORT_INSERT, township_params)
+
+        await conn.commit()
+        result.update(status="saved", item_rows=len(item_params), township_rows=len(township_params))
+        return result
+    except Exception as e:
+        try:
+            await conn.rollback()
+        except Exception:
+            pass
+        logger.exception(f"Manual recalc: save failed for {target_date}")
+        result["message"] = f"Save failed, existing rows unchanged: {e}"
+        return result
+    finally:
+        await conn.close()
+
+def _parse_recalc_range(start_date: str, end_date: str):
+    try:
+        start_dt = datetime.datetime.strptime(start_date, "%Y-%m-%d").date()
+        end_dt = datetime.datetime.strptime(end_date, "%Y-%m-%d").date()
+    except (ValueError, TypeError):
+        raise HTTPException(status_code=400, detail="Invalid date format. Use YYYY-MM-DD")
+    if start_dt > end_dt:
+        raise HTTPException(status_code=400, detail="Start date cannot be after end date")
+    if (end_dt - start_dt).days + 1 > MANUAL_RECALC_MAX_DAYS:
+        raise HTTPException(status_code=400, detail=f"Date range is limited to {MANUAL_RECALC_MAX_DAYS} days")
+    if end_dt > datetime.date.today():
+        raise HTTPException(status_code=400, detail="End date cannot be in the future")
+    return start_dt, end_dt
+
+@app.get("/account/daily-rate-cut-report/recalculate/options")
+async def get_daily_report_recalc_options(
+    start_date: str,
+    end_date: str,
+    user: dict = Depends(require_permission("recalculate_daily_report"))
+):
+    """Distinct branch / driver / principal / brand / item values in the source data for the range."""
+    start_dt, end_dt = _parse_recalc_range(start_date, end_date)
+    try:
+        conn = await get_dwbi_connection()
+        try:
+            cursor = await conn.cursor()
+            await cursor.execute("""
+                SELECT DISTINCT v.Branch, v.[Driver Name], v.Principal, v.Brand, v.ItemCode, v.ItemName
+                FROM VersaFleetDetail_TC v
+                WHERE CONVERT(DATE, v.[Task Date]) BETWEEN ? AND ?
+                  AND v.[Task Status] = 'successful'
+                  AND v.ItemCode IS NOT NULL
+                  AND LTRIM(RTRIM(v.ItemCode)) <> ''
+                  AND (v.Principal IS NULL OR v.Principal NOT LIKE '%refund%')
+                  AND v.[Driver Name] != 'VO99079'
+            """, (start_dt.strftime("%Y-%m-%d"), end_dt.strftime("%Y-%m-%d")))
+            rows = await cursor.fetchall()
+        finally:
+            await conn.close()
+
+        branches, drivers, principals, brands, items = set(), set(), set(), set(), {}
+        for r in rows:
+            branches.add(r[0].strip().upper() if r[0] else "UNKNOWN")
+            if r[1] and r[1].strip(): drivers.add(r[1].strip())
+            if r[2] and r[2].strip(): principals.add(r[2].strip())
+            if r[3] and r[3].strip(): brands.add(r[3].strip())
+            code = r[4].strip()
+            if code not in items or (not items[code] and r[5]):
+                items[code] = (r[5] or "").strip()
+
+        return {
+            "branches": sorted(branches),
+            "drivers": sorted(drivers),
+            "principals": sorted(principals),
+            "brands": sorted(brands),
+            "items": [{"code": c, "name": items[c]} for c in sorted(items)],
+        }
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error loading recalculation options: {str(e)}")
+
+@app.post("/account/daily-rate-cut-report/recalculate")
+async def recalculate_daily_report(
+    req: DailyReportRecalcRequest,
+    user: dict = Depends(require_permission("recalculate_daily_report"))
+):
+    start_dt, end_dt = _parse_recalc_range(req.start_date, req.end_date)
+    filters = _recalc_filter_sets(req)
+
+    if _manual_recalc_lock.locked():
+        raise HTTPException(status_code=409, detail="Another recalculation is already running. Please try again when it finishes.")
+
+    async with _manual_recalc_lock:
+        results = []
+        d = start_dt
+        while d <= end_dt:
+            results.append(await _recalc_daily_report_scoped(d.strftime("%Y-%m-%d"), filters, user["id"]))
+            d += datetime.timedelta(days=1)
+
+    filter_text = "; ".join(f"{f}: {', '.join(sorted(v))}" for f, v in filters.items()) or "all"
+    status_text = ", ".join(f"{r['date']} {r['status']}" for r in results)
+    await log_user_activity(
+        user["id"], "Manual Daily Report Recalc",
+        f"Range {req.start_date} to {req.end_date}; filters: {filter_text}; results: {status_text}",
+    )
+
+    return {
+        "start_date": req.start_date,
+        "end_date": req.end_date,
+        "results": results,
+        "saved": sum(1 for r in results if r["status"] == "saved"),
+        "failed": sum(1 for r in results if r["status"] == "failed"),
+    }
+
 # --- Reference Management Endpoints ---
 
 @app.get("/references/locations")

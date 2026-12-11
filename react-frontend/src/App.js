@@ -40,6 +40,7 @@ const AVAILABLE_PERMISSIONS = [
   { id: 'add_rate_cart', label: 'Add Rate Cart' },
   { id: 'edit_rate_cart', label: 'Edit Rate Cart' },
   { id: 'view_daily_report', label: 'View Daily Report' },
+  { id: 'recalculate_daily_report', label: 'Recalculate Daily Report' },
   { id: 'view_activity_logs', label: 'View Activity Logs' },
   { id: 'view_branch_codes', label: 'View Branch Codes' },
   { id: 'add_branch_code', label: 'Add Branch Code' },
@@ -50,6 +51,293 @@ const AVAILABLE_PERMISSIONS = [
   { id: 'edit_sd_code', label: 'Edit SD Code' },
   { id: 'delete_sd_code', label: 'Delete SD Code' },
 ];
+
+// --- Manual Daily Report Recalculation ---
+const RECALC_MAX_DAYS = 31;
+const RECALC_STATUS_STYLES = {
+  saved: { label: 'Saved', className: 'bg-green-100 text-green-800' },
+  no_data: { label: 'No source data', className: 'bg-gray-100 text-gray-700' },
+  no_match: { label: 'No match', className: 'bg-gray-100 text-gray-700' },
+  failed: { label: 'Failed', className: 'bg-red-100 text-red-800' },
+};
+
+const MultiSelectFilter = ({ label, options, selected, onChange, disabled }) => {
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const term = search.trim().toLowerCase();
+  const filtered = term ? options.filter(o => o.label.toLowerCase().includes(term)) : options;
+  const shown = filtered.slice(0, 200);
+  const toggle = (value) => onChange(selected.includes(value) ? selected.filter(v => v !== value) : [...selected, value]);
+  const summary = selected.length === 0 ? 'All' : selected.length <= 2 ? selected.join(', ') : `${selected.length} selected`;
+
+  return (
+    <div className="relative">
+      <label className="block text-sm font-semibold mb-1">{label}</label>
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => setOpen(!open)}
+        className="w-full flex items-center justify-between gap-2 p-2 border rounded bg-white text-left text-sm disabled:bg-gray-100 disabled:cursor-not-allowed"
+      >
+        <span className={`truncate ${selected.length === 0 ? 'text-gray-500' : 'text-gray-800'}`}>{summary}</span>
+        <ChevronDown size={16} className="text-gray-500 shrink-0" />
+      </button>
+      {open && !disabled && (
+        <div className="absolute z-10 mt-1 w-full bg-white border rounded shadow-lg">
+          <div className="p-2 border-b flex gap-2">
+            <input
+              autoFocus
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search..."
+              className="flex-1 p-1 border rounded text-sm"
+            />
+            {selected.length > 0 && (
+              <button type="button" onClick={() => onChange([])} className="text-xs text-blue-600 hover:underline">Clear</button>
+            )}
+          </div>
+          <div className="max-h-56 overflow-y-auto p-1">
+            {shown.length === 0 && <div className="p-2 text-sm text-gray-500">No options</div>}
+            {shown.map(o => (
+              <label key={o.value} className="flex items-center gap-2 text-sm p-1 rounded hover:bg-gray-100 cursor-pointer">
+                <input type="checkbox" checked={selected.includes(o.value)} onChange={() => toggle(o.value)} className="rounded text-blue-600" />
+                <span className="truncate">{o.label}</span>
+              </label>
+            ))}
+            {filtered.length > shown.length && (
+              <div className="p-2 text-xs text-gray-500">Showing {shown.length} of {filtered.length}. Type to narrow the list.</div>
+            )}
+          </div>
+          <div className="p-2 border-t text-right">
+            <button type="button" onClick={() => setOpen(false)} className="text-sm px-3 py-1 bg-gray-200 rounded hover:bg-gray-300">Done</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
+const RecalculateDailyReportModal = ({ authFetch, getErrorMessage, defaultStart, defaultEnd, onClose, onFinished }) => {
+  const [startDate, setStartDate] = useState(defaultStart || '');
+  const [endDate, setEndDate] = useState(defaultEnd || defaultStart || '');
+  const [options, setOptions] = useState({ branches: [], drivers: [], principals: [], brands: [], items: [] });
+  const [optionsError, setOptionsError] = useState('');
+  const [isLoadingOptions, setIsLoadingOptions] = useState(false);
+  const [selected, setSelected] = useState({ branches: [], drivers: [], principals: [], brands: [], item_codes: [] });
+  const [confirming, setConfirming] = useState(false);
+  const [isRunning, setIsRunning] = useState(false);
+  const [runError, setRunError] = useState('');
+  const [result, setResult] = useState(null);
+
+  const dayCount = (() => {
+    if (!startDate || !endDate) return 0;
+    const diff = (new Date(endDate) - new Date(startDate)) / 86400000;
+    return Number.isFinite(diff) ? Math.round(diff) + 1 : 0;
+  })();
+  const rangeError = !startDate || !endDate ? 'Choose a start and end date.'
+    : dayCount < 1 ? 'Start date cannot be after end date.'
+    : dayCount > RECALC_MAX_DAYS ? `Date range is limited to ${RECALC_MAX_DAYS} days.`
+    : '';
+
+  useEffect(() => {
+    setConfirming(false);
+    if (rangeError) return;
+    let cancelled = false;
+    const load = async () => {
+      setIsLoadingOptions(true);
+      setOptionsError('');
+      try {
+        const params = new URLSearchParams({ start_date: startDate, end_date: endDate });
+        const response = await authFetch(`${API_URL}/account/daily-rate-cut-report/recalculate/options?${params}`);
+        const data = await response.json();
+        if (cancelled) return;
+        if (!response.ok) { setOptionsError(getErrorMessage(data)); return; }
+        setOptions(data);
+        const keep = (vals, allowed) => vals.filter(v => allowed.includes(v));
+        setSelected(prev => ({
+          branches: keep(prev.branches, data.branches),
+          drivers: keep(prev.drivers, data.drivers),
+          principals: keep(prev.principals, data.principals),
+          brands: keep(prev.brands, data.brands),
+          item_codes: keep(prev.item_codes, data.items.map(i => i.code)),
+        }));
+      } catch (error) {
+        if (!cancelled) setOptionsError(error.message);
+      } finally {
+        if (!cancelled) setIsLoadingOptions(false);
+      }
+    };
+    load();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [startDate, endDate, rangeError]);
+
+  const setFilter = (key) => (values) => { setSelected(prev => ({ ...prev, [key]: values })); setConfirming(false); };
+  const toOptions = (vals) => vals.map(v => ({ value: v, label: v }));
+  const activeFilters = [
+    ['Branch', selected.branches], ['Driver', selected.drivers], ['Principal', selected.principals],
+    ['Brand', selected.brands], ['Item Code', selected.item_codes],
+  ].filter(([, v]) => v.length > 0);
+
+  const runRecalc = async () => {
+    setIsRunning(true);
+    setRunError('');
+    try {
+      const response = await authFetch(`${API_URL}/account/daily-rate-cut-report/recalculate`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ start_date: startDate, end_date: endDate, ...selected }),
+      });
+      const data = await response.json();
+      if (!response.ok) { setRunError(getErrorMessage(data)); return; }
+      setResult(data);
+      onFinished(data);
+    } catch (error) {
+      setRunError(error.message);
+    } finally {
+      setIsRunning(false);
+      setConfirming(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center z-50">
+      <div className="bg-white rounded-lg p-6 w-full max-w-2xl max-h-[90vh] overflow-y-auto">
+        <div className="flex items-center justify-between mb-4">
+          <h2 className="text-2xl font-bold">Recalculate Allocation</h2>
+          <button onClick={onClose} disabled={isRunning} className="text-gray-500 hover:text-gray-700 disabled:opacity-50"><X size={22} /></button>
+        </div>
+
+        {!result ? (
+          <>
+            <p className="text-sm text-gray-600 mb-4">
+              Recalculates the saved Allocation by Item and Allocation by Township &amp; Customer rows from the source data, current rate carts and driver overrides.
+              Leave a filter on <span className="font-semibold">All</span> to include everything.
+            </p>
+            <div className="grid grid-cols-2 gap-4 mb-4">
+              <div>
+                <label className="block text-sm font-semibold mb-1">Start Date <span className="text-red-500">*</span></label>
+                <input type="date" value={startDate} disabled={isRunning} onChange={(e) => setStartDate(e.target.value)} className="w-full p-2 border rounded disabled:bg-gray-100" />
+              </div>
+              <div>
+                <label className="block text-sm font-semibold mb-1">End Date <span className="text-red-500">*</span></label>
+                <input type="date" value={endDate} disabled={isRunning} onChange={(e) => setEndDate(e.target.value)} className="w-full p-2 border rounded disabled:bg-gray-100" />
+              </div>
+            </div>
+            {rangeError && <div className="text-sm text-red-600 mb-3">{rangeError}</div>}
+            {optionsError && <div className="text-sm text-red-600 mb-3">Could not load filter options: {optionsError}</div>}
+            {isLoadingOptions && <div className="text-sm text-gray-500 mb-3">Loading filter options...</div>}
+
+            <div className="grid grid-cols-2 gap-4">
+              <MultiSelectFilter label="Branch" options={toOptions(options.branches)} selected={selected.branches} onChange={setFilter('branches')} disabled={isRunning || isLoadingOptions || !!rangeError} />
+              <MultiSelectFilter label="Driver Name" options={toOptions(options.drivers)} selected={selected.drivers} onChange={setFilter('drivers')} disabled={isRunning || isLoadingOptions || !!rangeError} />
+              <MultiSelectFilter label="Principal" options={toOptions(options.principals)} selected={selected.principals} onChange={setFilter('principals')} disabled={isRunning || isLoadingOptions || !!rangeError} />
+              <MultiSelectFilter label="Brand" options={toOptions(options.brands)} selected={selected.brands} onChange={setFilter('brands')} disabled={isRunning || isLoadingOptions || !!rangeError} />
+              <div className="col-span-2">
+                <MultiSelectFilter
+                  label="Item Code"
+                  options={options.items.map(i => ({ value: i.code, label: i.name ? `${i.code} - ${i.name}` : i.code }))}
+                  selected={selected.item_codes}
+                  onChange={setFilter('item_codes')}
+                  disabled={isRunning || isLoadingOptions || !!rangeError}
+                />
+              </div>
+            </div>
+
+            {(selected.principals.length > 0 || selected.brands.length > 0 || selected.item_codes.length > 0) && (
+              <div className="mt-4 text-xs text-gray-600 bg-blue-50 border border-blue-100 rounded p-2">
+                Principal, Brand and Item Code pick the drivers who delivered those goods. Each of those drivers is recalculated in full for the day, because a driver's cost per carton and per kg depends on everything they carried.
+              </div>
+            )}
+
+            {runError && <div className="mt-4 text-sm text-red-600 whitespace-pre-line">{runError}</div>}
+
+            {confirming && (
+              <div className="mt-4 text-sm bg-yellow-50 border border-yellow-200 rounded p-3">
+                <div className="font-semibold text-yellow-900 mb-1">Replace saved rows?</div>
+                <div className="text-yellow-900">
+                  {dayCount} day(s), {startDate} to {endDate}.{' '}
+                  {activeFilters.length === 0
+                    ? 'Every driver on each day will be recalculated.'
+                    : `Only drivers matching: ${activeFilters.map(([l, v]) => `${l} (${v.length})`).join(', ')}.`}
+                  {' '}This cannot be undone, but you can run it again at any time.
+                </div>
+              </div>
+            )}
+
+            <div className="flex gap-2 mt-6">
+              {!confirming ? (
+                <button
+                  onClick={() => setConfirming(true)}
+                  disabled={!!rangeError || isLoadingOptions || isRunning}
+                  className="flex-1 bg-orange-600 text-white py-2 rounded hover:bg-orange-700 disabled:opacity-70 disabled:cursor-not-allowed font-semibold"
+                >
+                  Recalculate
+                </button>
+              ) : (
+                <button
+                  onClick={runRecalc}
+                  disabled={isRunning}
+                  className="flex-1 bg-red-600 text-white py-2 rounded hover:bg-red-700 disabled:opacity-70 disabled:cursor-not-allowed font-semibold"
+                >
+                  {isRunning ? `Recalculating ${dayCount} day(s)...` : 'Yes, recalculate'}
+                </button>
+              )}
+              <button
+                onClick={confirming && !isRunning ? () => setConfirming(false) : onClose}
+                disabled={isRunning}
+                className="flex-1 bg-gray-300 text-gray-700 py-2 rounded hover:bg-gray-400 disabled:opacity-70 disabled:cursor-not-allowed"
+              >
+                {confirming ? 'Back' : 'Cancel'}
+              </button>
+            </div>
+          </>
+        ) : (
+          <>
+            <p className="text-sm text-gray-700 mb-3">
+              {result.saved} day(s) saved{result.failed > 0 ? `, ${result.failed} failed (their existing rows are unchanged)` : ''}.
+            </p>
+            <div className="border rounded overflow-hidden">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-50">
+                  <tr>
+                    <th className="text-left p-2">Date</th>
+                    <th className="text-left p-2">Result</th>
+                    <th className="text-right p-2">Drivers</th>
+                    <th className="text-right p-2">Item rows</th>
+                    <th className="text-right p-2">Township rows</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {result.results.map(r => {
+                    const style = RECALC_STATUS_STYLES[r.status] || RECALC_STATUS_STYLES.failed;
+                    return (
+                      <tr key={r.date} className="border-t align-top">
+                        <td className="p-2 whitespace-nowrap">{r.date}</td>
+                        <td className="p-2">
+                          <span className={`px-2 py-0.5 rounded text-xs font-semibold ${style.className}`}>{style.label}</span>
+                          {r.message && <div className="text-xs text-gray-600 mt-1">{r.message}</div>}
+                        </td>
+                        <td className="p-2 text-right">{r.status === 'saved' ? r.drivers : '-'}</td>
+                        <td className="p-2 text-right">{r.status === 'saved' ? r.item_rows : '-'}</td>
+                        <td className="p-2 text-right">{r.status === 'saved' ? r.township_rows : '-'}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="flex gap-2 mt-6">
+              <button onClick={() => { setResult(null); setConfirming(false); }} className="flex-1 bg-blue-600 text-white py-2 rounded hover:bg-blue-700">Run another</button>
+              <button onClick={onClose} className="flex-1 bg-gray-300 text-gray-700 py-2 rounded hover:bg-gray-400">Close</button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};
 
 // --- Login Component ---
 const LoginScreen = ({ onLogin }) => {
@@ -662,7 +950,8 @@ const PricingApp = () => {
   const [dailyReportData, setDailyReportData] = useState([]);
   const [dailyTownshipReportData, setDailyTownshipReportData] = useState([]);
   const [isDailyReportLoading, setIsDailyReportLoading] = useState(false);
-  const [activeDailyTab, setActiveDailyTab] = useState('item'); 
+  const [activeDailyTab, setActiveDailyTab] = useState('item');
+  const [showRecalcModal, setShowRecalcModal] = useState(false);
   
   const [dailyReportFilters, setDailyReportFilters] = useState({ 
     date_filter: '', bu: '', branch: '', item_code: '', item_name: '', principal: '', brand: '', driver_name: '',
@@ -3795,6 +4084,16 @@ const [overrideDate, setOverrideDate] = useState('');
                                       >
                                           <Download size={18} /> {isDownloadingDailyReport ? 'Downloading...' : 'Download Excel'}
                                       </button>
+
+                                      {permissions.includes('recalculate_daily_report') && (
+                                          <button
+                                              onClick={() => setShowRecalcModal(true)}
+                                              disabled={isDailyReportLoading}
+                                              className="flex items-center gap-2 px-4 py-2 bg-orange-600 text-white rounded-lg hover:bg-orange-700 transition disabled:bg-gray-400 disabled:opacity-70 disabled:cursor-not-allowed font-semibold"
+                                          >
+                                              <Calculator size={18} /> Recalculate
+                                          </button>
+                                      )}
                                   </div>
                               </div>
                           ) : (
@@ -4355,6 +4654,22 @@ const [overrideDate, setOverrideDate] = useState('');
                   </div>
               </div>
               {showOverrideLogModal && <LogTableModal logs={overrideLogsData} title={currentLogOverrideName} onClose={() => setShowOverrideLogModal(false)} />}
+              {showRecalcModal && permissions.includes('recalculate_daily_report') && (
+                  <RecalculateDailyReportModal
+                      authFetch={authFetch}
+                      getErrorMessage={getErrorMessage}
+                      defaultStart={isDateRange ? dailyReportStartDate : dailyReportDate}
+                      defaultEnd={isDateRange ? dailyReportEndDate : dailyReportDate}
+                      onClose={() => setShowRecalcModal(false)}
+                      onFinished={async (data) => {
+                          await fetchDailyReport(dailyReportDate, dailyReportStartDate, dailyReportEndDate, isDateRange);
+                          showNotification(
+                              `Recalculation finished: ${data.saved} day(s) saved${data.failed ? `, ${data.failed} failed` : ''}. Report reloaded.`,
+                              data.failed ? 'error' : 'success'
+                          );
+                      }}
+                  />
+              )}
           </div>
       );
   }
