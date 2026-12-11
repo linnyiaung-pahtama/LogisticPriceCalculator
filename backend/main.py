@@ -2180,10 +2180,21 @@ async def _get_daily_report_data(target_date: str):
 
     conn_dwbi = await get_dwbi_connection()
     cursor_dwbi = await conn_dwbi.cursor()
+    # Weight / volume: ItemMaster first; when it has no usable value (item missing,
+    # NULL or 0) fall back to PDG_ItemMaster_Live. ItemMaster.BVolume is in mm³ but
+    # PDG_ItemMaster_Live.BVolume is in cm³, so PDG volume is converted to mm³ here.
+    # PDG is pre-grouped by ItemCode so a duplicated code can never multiply ctnQty.
     query = """
-        SELECT v.Branch, v.ItemCode, MAX(v.ItemName), MAX(v.Principal), MAX(v.Brand), v.[Driver Name], SUM(v.ctnQty), v.CustomerCode, MAX(v.ContactPerson), v.Township, SUM(v.SalesAmount), MAX(v.BU), MAX(i.BWeight1), MAX(i.BVolume)
+        SELECT v.Branch, v.ItemCode, MAX(v.ItemName), MAX(v.Principal), MAX(v.Brand), v.[Driver Name], SUM(v.ctnQty), v.CustomerCode, MAX(v.ContactPerson), v.Township, SUM(v.SalesAmount), MAX(v.BU),
+               MAX(COALESCE(NULLIF(i.BWeight1, 0), NULLIF(p.BWeight1, 0))),
+               MAX(COALESCE(NULLIF(i.BVolume, 0), NULLIF(p.BVolume, 0) * 1000))
         FROM VersaFleetDetail_TC v
         LEFT JOIN ItemMaster i ON v.ItemCode = i.ItemCode
+        LEFT JOIN (
+            SELECT ItemCode, MAX(BWeight1) AS BWeight1, MAX(BVolume) AS BVolume
+            FROM PDG_ItemMaster_Live
+            GROUP BY ItemCode
+        ) p ON v.ItemCode = p.ItemCode
         WHERE CONVERT(DATE, v.[Task Date]) = ?
           AND v.[Task Status] = 'successful'
           AND v.ItemCode IS NOT NULL
