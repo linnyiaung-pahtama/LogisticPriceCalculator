@@ -2157,6 +2157,10 @@ async def get_rate_carts_for_date(target_date: str) -> dict:
 
     return historical_costs
 
+# Principals whose VersaFleet ctnQty doesn't match the item master's carton, so
+# weight / volumetric weight use pcsQty / pcsPerCtn instead (upper-case, trimmed).
+PCS_BASED_WEIGHT_PRINCIPALS = ("TTO-SHALOOT",)
+
 async def _get_daily_report_data(target_date: str):
     rate_carts = await get_rate_carts_for_date(target_date)
 
@@ -2184,10 +2188,18 @@ async def _get_daily_report_data(target_date: str):
     # NULL or 0) fall back to PDG_ItemMaster_Live. ItemMaster.BVolume is in mm³ but
     # PDG_ItemMaster_Live.BVolume is in cm³, so PDG volume is converted to mm³ here.
     # PDG is pre-grouped by ItemCode so a duplicated code can never multiply ctnQty.
-    query = """
+    # Last column: carton quantity used for weight / volumetric weight only. For the
+    # principals in PCS_BASED_WEIGHT_PRINCIPALS ctnQty is unreliable, so it is
+    # pcsQty / pcsPerCtn (falling back to ctnQty when either is missing or 0).
+    pcs_placeholders = ",".join("?" for _ in PCS_BASED_WEIGHT_PRINCIPALS)
+    query = f"""
         SELECT v.Branch, v.ItemCode, MAX(v.ItemName), MAX(v.Principal), MAX(v.Brand), v.[Driver Name], SUM(v.ctnQty), v.CustomerCode, MAX(v.ContactPerson), v.Township, SUM(v.SalesAmount), MAX(v.BU),
                MAX(COALESCE(NULLIF(i.BWeight1, 0), NULLIF(p.BWeight1, 0))),
-               MAX(COALESCE(NULLIF(i.BVolume, 0), NULLIF(p.BVolume, 0) * 1000))
+               MAX(COALESCE(NULLIF(i.BVolume, 0), NULLIF(p.BVolume, 0) * 1000)),
+               SUM(CASE WHEN UPPER(LTRIM(RTRIM(v.Principal))) IN ({pcs_placeholders})
+                         AND v.pcsQty IS NOT NULL AND v.pcsPerCtn > 0
+                        THEN v.pcsQty / v.pcsPerCtn
+                        ELSE v.ctnQty END)
         FROM VersaFleetDetail_TC v
         LEFT JOIN ItemMaster i ON v.ItemCode = i.ItemCode
         LEFT JOIN (
@@ -2203,7 +2215,7 @@ async def _get_daily_report_data(target_date: str):
           AND v.[Driver Name] != 'VO99079'
         GROUP BY v.Branch, v.[Driver Name], v.ItemCode, v.CustomerCode, v.Township
     """
-    await cursor_dwbi.execute(query, (target_date,))
+    await cursor_dwbi.execute(query, (*PCS_BASED_WEIGHT_PRINCIPALS, target_date))
     rows = await cursor_dwbi.fetchall()
     await conn_dwbi.close()
 
@@ -2236,12 +2248,14 @@ async def _get_daily_report_data(target_date: str):
         # Calculate Weight and Volumetric Weight
         bweight1 = Decimal(str(row[12] or 0)) if (len(row) > 12 and row[12] is not None) else Decimal("0.0")
         bvolume = Decimal(str(row[13] or 0)) if (len(row) > 13 and row[13] is not None) else Decimal("0.0")
-        
-        weight = ctns * bweight1
-        
+        # Cartons for weight only (pcsQty / pcsPerCtn for PCS_BASED_WEIGHT_PRINCIPALS); ctns stays ctnQty
+        weight_ctns = Decimal(str(row[14])) if (len(row) > 14 and row[14] is not None) else ctns
+
+        weight = weight_ctns * bweight1
+
         # BVolume is in mm³. Convert to cm³ by dividing by 1000, then divide by volumetric_divisor for volumetric weight
         bvolume_cm3 = bvolume / Decimal("1000.0")
-        volumetric_weight = (bvolume_cm3 / volumetric_divisor) * ctns
+        volumetric_weight = (bvolume_cm3 / volumetric_divisor) * weight_ctns
 
         granular_data.append({
             "branch": branch, "item_code": item_code, "item_name": item_name,
