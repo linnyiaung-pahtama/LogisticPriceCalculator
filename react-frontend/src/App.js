@@ -1,4 +1,6 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
+import { useLocation, useNavigate } from 'react-router';
+import { parsePath, pathFor, canViewPage, canViewTab, defaultPageFor, defaultTabFor, pageHasTabs } from './routes';
 import { Trash2, Calculator, Database, FileText, Plus, Edit2, Download, Upload, X, History, Save, FileDown, LogOut, User, Users, List as ListIcon, Search, Clock, CheckCircle, Shield, Calendar, Percent, BarChart2, Key, Activity, ChevronRight, ChevronDown, Filter } from 'lucide-react';
 
 const API_URL = 'http://app.pahtama.com:8000';
@@ -424,9 +426,29 @@ const PricingApp = () => {
   const [username, setUsername] = useState(localStorage.getItem('username') || '');
   const [permissions, setPermissions] = useState(JSON.parse(localStorage.getItem('permissions')) || []);
 
-  const [currentPage, setCurrentPage] = useState('calculator');
+  // --- Routing: the URL is the source of truth for the page and its tab (see routes.js) ---
+  const location = useLocation();
+  const navigate = useNavigate();
+  const parsedRoute = parsePath(location.pathname);
+  const routePermitted = !!token && !!parsedRoute.page && canViewPage(parsedRoute.page, permissions);
+  const currentPage = routePermitted ? parsedRoute.page : '';
+  const routeTab = routePermitted && parsedRoute.tab && canViewTab(parsedRoute.page, parsedRoute.tab, permissions) ? parsedRoute.tab : null;
+  const lastTabRef = useRef({}); // last tab visited per page, so returning to a page reopens it
+  const lostAccessFallbackRef = useRef(null); // set by the session sync when permissions change
+  if (currentPage && routeTab) lastTabRef.current[currentPage] = routeTab;
 
-  const [activeDataTab, setActiveDataTab] = useState('');
+  const setCurrentPage = (page, opts = {}) => {
+    if (!page) return;
+    const remembered = lastTabRef.current[page];
+    const tab = pageHasTabs(page)
+      ? (remembered && canViewTab(page, remembered, permissions) ? remembered : defaultTabFor(page, permissions))
+      : null;
+    navigate(pathFor(page, tab), { replace: !!opts.replace });
+  };
+  const tabSetterFor = (page) => (tab, opts = {}) => navigate(pathFor(page, tab), { replace: !!opts.replace });
+
+  const activeDataTab = currentPage === 'data' ? (routeTab || '') : '';
+  const setActiveDataTab = tabSetterFor('data');
   // --- NEW: Background Permission Sync ---
   useEffect(() => {
     let isMounted = true;
@@ -455,7 +477,9 @@ const PricingApp = () => {
             // Optional: If they lose access to their current page, boot them to dashboard
             if (!data.permissions.includes(`view_${currentPage}`) && currentPage !== '') {
                showNotification("Your permissions were updated by an administrator.", "info");
-               setCurrentPage(data.permissions.includes('view_dashboard') ? 'dashboard' : 'calculator');
+               // The routing effect does the redirect (only if this page is now forbidden),
+               // to the same page as before: dashboard if allowed, else calculator.
+               lostAccessFallbackRef.current = data.permissions.includes('view_dashboard') ? 'dashboard' : 'calculator';
             }
           }
         }
@@ -485,7 +509,8 @@ const PricingApp = () => {
   const [isUploading, setIsUploading] = useState(false);
 
   // Dashboard State
-  const [activeDashboardTab, setActiveDashboardTab] = useState('rate_cart'); 
+  const activeDashboardTab = currentPage === 'dashboard' && routeTab ? routeTab : 'rate_cart';
+  const setActiveDashboardTab = tabSetterFor('dashboard');
   const [dashboardMonth, setDashboardMonth] = useState(getCurrentMonthString());
   const [dashboardBranch, setDashboardBranch] = useState('');
   const [dashboardBranches, setDashboardBranches] = useState([]);
@@ -950,7 +975,8 @@ const PricingApp = () => {
   const [dailyReportData, setDailyReportData] = useState([]);
   const [dailyTownshipReportData, setDailyTownshipReportData] = useState([]);
   const [isDailyReportLoading, setIsDailyReportLoading] = useState(false);
-  const [activeDailyTab, setActiveDailyTab] = useState('item');
+  const activeDailyTab = currentPage === 'daily_report' && routeTab ? routeTab : 'item';
+  const setActiveDailyTab = tabSetterFor('daily_report');
   const [showRecalcModal, setShowRecalcModal] = useState(false);
   
   const [dailyReportFilters, setDailyReportFilters] = useState({ 
@@ -1339,17 +1365,8 @@ const [overrideDate, setOverrideDate] = useState('');
     localStorage.setItem('userRole', data.role);
     localStorage.setItem('username', data.username);
     localStorage.setItem('permissions', JSON.stringify(perms));
-    
-    const hasDataPerm = perms.some(p => ['view_gates', 'view_items', 'view_branch_codes', 'view_sd_codes', 'view_rate_carts'].includes(p));
-
-    if (!perms.includes('view_calculator')) {
-        if (perms.includes('view_history')) setCurrentPage('history');
-        else if (perms.includes('view_dashboard')) setCurrentPage('dashboard');
-        else if (hasDataPerm) setCurrentPage('data');
-        else setCurrentPage(''); 
-    } else {
-        setCurrentPage('calculator');
-    }
+    // No page choice here: the routing effect keeps the requested URL if it is
+    // permitted, otherwise it replaces it with defaultPageFor(permissions).
   };
 
   const handleLogout = () => {
@@ -1361,7 +1378,7 @@ const [overrideDate, setOverrideDate] = useState('');
     localStorage.removeItem('userRole');
     localStorage.removeItem('username');
     localStorage.removeItem('permissions');
-    setCurrentPage('calculator');
+    navigate(pathFor('calculator'), { replace: true });
   };
 
   const authFetch = async (url, options = {}) => {
@@ -2244,16 +2261,26 @@ const [overrideDate, setOverrideDate] = useState('');
     else setItemPricingData([]);
   }, [selectedGateForPricing, token]);
 
-  // Add activeDataTab logic to auto-select the first available tab
+  // Keep the URL valid: an unknown or forbidden page goes to the default page, and a
+  // missing or forbidden tab goes to the page's default tab. Always a replace, so Back
+  // doesn't bounce. (This also picks the first permitted Data tab, as before.)
   useEffect(() => {
-    if (currentPage === 'data' && !activeDataTab) {
-        if (permissions.includes('view_gates')) setActiveDataTab('gates');
-        else if (permissions.includes('view_items')) setActiveDataTab('items');
-        else if (permissions.includes('view_branch_codes')) setActiveDataTab('branch_codes');
-        else if (permissions.includes('view_sd_codes')) setActiveDataTab('sd_codes');
-        else if (permissions.includes('view_rate_carts')) setActiveDataTab('rate_carts');
+    if (!token) return;
+    const { page, tab } = parsePath(location.pathname);
+    const lostAccessFallback = lostAccessFallbackRef.current;
+    lostAccessFallbackRef.current = null;
+    if (!page || !canViewPage(page, permissions)) {
+      const fallback = lostAccessFallback && canViewPage(lostAccessFallback, permissions)
+        ? lostAccessFallback
+        : defaultPageFor(permissions);
+      if (fallback) navigate(pathFor(fallback, defaultTabFor(fallback, permissions)), { replace: true });
+      return;
     }
-  }, [currentPage, permissions, activeDataTab]);
+    if (pageHasTabs(page) && (!tab || !canViewTab(page, tab, permissions))) {
+      const fallbackTab = defaultTabFor(page, permissions);
+      if (fallbackTab) navigate(pathFor(page, fallbackTab), { replace: true });
+    }
+  }, [location.pathname, token, permissions, navigate]);
 
   useEffect(() => {
     if (token && currentPage === 'history' && permissions.includes('view_history')) loadHistory();
