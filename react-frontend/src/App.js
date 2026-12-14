@@ -443,9 +443,11 @@ const PricingApp = () => {
     const tab = pageHasTabs(page)
       ? (remembered && canViewTab(page, remembered, permissions) ? remembered : defaultTabFor(page, permissions))
       : null;
-    navigate(pathFor(page, tab), { replace: !!opts.replace });
+    goTo(pathFor(page, tab), opts);
   };
-  const tabSetterFor = (page) => (tab, opts = {}) => navigate(pathFor(page, tab), { replace: !!opts.replace });
+  // Re-clicking the current page/tab must not add a history entry (it did nothing before routing).
+  const goTo = (path, opts = {}) => navigate(path, { replace: !!opts.replace || path === location.pathname });
+  const tabSetterFor = (page) => (tab, opts = {}) => goTo(pathFor(page, tab), opts);
 
   const activeDataTab = currentPage === 'data' ? (routeTab || '') : '';
   const setActiveDataTab = tabSetterFor('data');
@@ -1369,7 +1371,9 @@ const [overrideDate, setOverrideDate] = useState('');
     // permitted, otherwise it replaces it with defaultPageFor(permissions).
   };
 
-  const handleLogout = () => {
+  // keepUrl: an expired/revoked session (401) keeps the URL so the user lands back
+  // on it after signing in again; only the Logout button goes to /calculator.
+  const handleLogout = ({ keepUrl = false } = {}) => {
     setToken(null);
     setUserRole(null);
     setUsername('');
@@ -1378,7 +1382,7 @@ const [overrideDate, setOverrideDate] = useState('');
     localStorage.removeItem('userRole');
     localStorage.removeItem('username');
     localStorage.removeItem('permissions');
-    navigate(pathFor('calculator'), { replace: true });
+    if (!keepUrl) navigate(pathFor('calculator'), { replace: true });
   };
 
   const authFetch = async (url, options = {}) => {
@@ -1386,7 +1390,7 @@ const [overrideDate, setOverrideDate] = useState('');
     if (token) headers['Authorization'] = `Bearer ${token}`;
     const response = await fetch(url, { ...options, headers });
     if (response.status === 401) {
-        handleLogout();
+        handleLogout({ keepUrl: true });
         throw new Error("Session expired. Please login again.");
     }
     return response;
