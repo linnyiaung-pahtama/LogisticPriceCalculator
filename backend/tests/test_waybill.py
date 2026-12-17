@@ -21,7 +21,7 @@ def row(doc, code, desc, brand, ctns, kg, whs="WT-MLM01"):
             "ctns": D(str(ctns)), "weight_kg": D(str(kg)), "to_whs": whs}
 
 
-# Real rows for DocNums 2348698 + 2348700 (cartons already rounded as get_rounded_ctns does).
+# Real rows for DocNums 2348698 + 2348700 (cartons already rounded to 2 decimals, as the endpoint does).
 SAMPLE = [
     row("2348700", "3202111003", "May Yee Mon Fish Sauce 40g", "May Yee Mon", 50, "250"),
     row("2348698", "3202111004", "May Yee Mon Tamarind Fish Paste 40g", "May Yee Mon", 7, "35"),
@@ -224,3 +224,15 @@ def test_endpoint_blank_branch_keeps_auto_code(monkeypatch):
     (resp, body), _ = _call(monkeypatch, ["PG - 2348698"], {"PG": _db_rows(SAMPLE)}, branch="  ")
     ws = openpyxl.load_workbook(io.BytesIO(body)).active
     assert ws["A6"].value.startswith("SD/Branch Name : MLM ")
+
+
+def test_endpoint_shows_part_cartons_to_two_decimals(monkeypatch):
+    rows = [row("1", "A1", "Loose A", "Loose", "0.3000000000000000000", 1),
+            row("1", "B1", "Ovaltine 450g", "Ovaltine", "26.9999990000000000000", 1),
+            row("1", "C1", "Thirds", "Thirds", "1.333333", 1),
+            row("1", "Z1", "Empty", "Empty", "0", 1)]
+    (resp, body), _ = _call(monkeypatch, ["PG - 1"], {"PG": _db_rows(rows)})
+    ws = openpyxl.load_workbook(io.BytesIO(body)).active
+    got = {ws[f"B{r}"].value: ws[f"C{r}"].value for r in range(9, 13)}
+    assert got == {"Loose": 0.3, "Ovaltine": 27, "Thirds": 1.33, "Empty": 0}
+    assert ws["C29"].value == 28.63

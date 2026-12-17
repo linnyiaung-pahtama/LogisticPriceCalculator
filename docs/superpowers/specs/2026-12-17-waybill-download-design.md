@@ -35,9 +35,12 @@ with its own permission.)*
 - **Date:** the download day, written `14.12.2026` like the paper form.
 - **Order of lines:** brands in the order they first appear, by Doc Num then item code.
 - **Item with no brand:** listed under its item description.
-- **Carton numbers:** each item line is rounded with the app's existing `get_rounded_ctns`
-  (whole cartons; a line with only loose pieces counts as 1), the same carton numbers the
-  Calculator uses. *(Changed after review: the earlier "2 decimals" wording could not happen.)*
+- **Carton numbers:** the real carton amount of each item, rounded to 2 decimals (half up),
+  so 0.3 shows as 0.3 and 1.333333 as 1.33. Brand lines and Total Carton add these up.
+  *(Decided by the user on 2026-12-17; before that, part cartons were rounded to whole
+  cartons with `get_rounded_ctns`, so 0.3 showed as 1.)*
+- **Optional SD/Branch Name:** picked from Rate Cart Locations on the page; "Auto" uses the
+  short code from the destination warehouse.
 - **More than 40 brands** (the form's 2 × 20 lines): the download is refused with a
   message asking to split the Doc Nums. Unlikely in practice.
 - **Who can use it:** roles with `view_waybill` (page and endpoint). DWBI is only read.
@@ -51,8 +54,7 @@ with its own permission.)*
 - Brand holds readable names: `May Yee Mon`, `Excel Care`, `Ovaltine`, but also
   `Pai Snack` and `Maymyo Fresh` (staff wrote "Pai", "Maymyo"). The waybill shows the
   Brand value as stored.
-- Cartons can be stored as 26.999999 → rounded with the existing `get_rounded_ctns`
-  (→ 27).
+- Cartons can be stored as 26.999999 → rounded to 2 decimals (→ 27).
 - Weight is in kg: 645.58 kg for these two → Total Ton `0.65` (2 decimals, rounded).
 - Expected waybill for these two: May Yee Mon 57, Maymyo Fresh 1, Moshi 3, Excel Care 3,
   Pai Snack 4, May Kha Lar 2, Sweety 1, Omi 1, Ovaltine 37 → Total Carton 109 (the paper's

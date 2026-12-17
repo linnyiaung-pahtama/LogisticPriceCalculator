@@ -16,7 +16,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from typing import List, Optional, Any
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 import os
 import io
 import openpyxl
@@ -5386,7 +5386,8 @@ async def get_waybill(doc_nums: List[str] = Query(...), branch: Optional[str] = 
                     f"FROM {table} WHERE DocNum IN ({placeholders}) GROUP BY DocNum, ItemCode", nums)
                 for r in await cursor.fetchall():
                     rows.append({"item_code": r[0] or "", "description": r[1] or "", "brand": r[2] or "",
-                                 "ctns": get_rounded_ctns(r[3]),
+                                 # real carton amount, 2 decimals (0.3 stays 0.3; 26.999999 shows as 27)
+                                 "ctns": Decimal(str(r[3] or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP),
                                  "weight_kg": Decimal(str(r[4])) if r[4] else Decimal("0"),
                                  "doc_num": str(r[5]), "to_whs": r[6] or ""})
         finally:
