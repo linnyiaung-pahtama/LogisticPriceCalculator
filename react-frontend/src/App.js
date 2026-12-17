@@ -12,6 +12,7 @@ const MAINTENANCE_MESSAGE = 'We are performing maintenance. Please check back sh
 
 const AVAILABLE_PERMISSIONS = [
   { id: 'view_calculator', label: 'View Calculator' },
+  { id: 'view_waybill', label: 'View Way Bill' },
   { id: 'view_history', label: 'View History' },
   { id: 'view_dashboard', label: 'View Dashboard' },
   { id: 'view_users', label: 'View Users' },
@@ -916,6 +917,10 @@ const PricingApp = () => {
   const [docNums, setDocNums] = useState([]); 
   const [selectedDocNums, setSelectedDocNums] = useState([]);
   const [isDownloadingWaybill, setIsDownloadingWaybill] = useState(false);
+  // Way Bill page keeps its own Doc Num selection, separate from the Calculator's.
+  const [waybillDocNums, setWaybillDocNums] = useState([]);
+  const [waybillSearchTerm, setWaybillSearchTerm] = useState('');
+  const [showWaybillDropdown, setShowWaybillDropdown] = useState(false);
   const [docNumSearchTerm, setDocNumSearchTerm] = useState('');
   const [showDocNumDropdown, setShowDocNumDropdown] = useState(false);
   
@@ -2511,10 +2516,10 @@ const [overrideDate, setOverrideDate] = useState('');
   };
 
   const handleDownloadWaybill = async () => {
-    if (selectedDocNums.length === 0 || isDownloadingWaybill) return;
+    if (waybillDocNums.length === 0 || isDownloadingWaybill) return;
     setIsDownloadingWaybill(true);
     try {
-      const query = selectedDocNums.map(d => `doc_nums=${encodeURIComponent(d)}`).join('&');
+      const query = waybillDocNums.map(d => `doc_nums=${encodeURIComponent(d)}`).join('&');
       const response = await authFetch(`${API_URL}/waybill?${query}`);
       if (response.ok) {
         const disposition = response.headers.get('Content-Disposition') || '';
@@ -2964,7 +2969,8 @@ const [overrideDate, setOverrideDate] = useState('');
           <div className="max-w-7xl mx-auto px-6 py-4 flex flex-wrap justify-between items-center gap-4">
             <div className="flex flex-wrap gap-2">
               {permissions.includes('view_calculator') && <button onClick={() => setCurrentPage('calculator')} className={`flex items-center gap-2 px-3 py-2 rounded transition ${currentPage === 'calculator' ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`}><Calculator size={18} /> Calculator</button>}
-              
+              {permissions.includes('view_waybill') && <button onClick={() => setCurrentPage('waybill')} className={`flex items-center gap-2 px-3 py-2 rounded transition ${currentPage === 'waybill' ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`}><FileDown size={18} /> Way Bill</button>}
+
               {/* NEW COMBINED DATA BUTTON */}
               {canViewData && (
                 <button onClick={() => setCurrentPage('data')} className={`flex items-center gap-2 px-3 py-2 rounded transition ${currentPage === 'data' ? 'bg-blue-600 text-white' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`}><Database size={18} /> Data Management</button>
@@ -5718,6 +5724,59 @@ const [overrideDate, setOverrideDate] = useState('');
   }
 
 
+  // Way Bill View
+  if (currentPage === 'waybill' && permissions.includes('view_waybill')) {
+    const matchesSearch = (doc) => `${doc.doc_num} ${doc.doc_date || ''}`.toLowerCase().includes(waybillSearchTerm.toLowerCase());
+    const available = docNums.filter(doc => !waybillDocNums.includes(doc.doc_num) && matchesSearch(doc));
+    return (
+      <div className="min-h-screen bg-gray-50 p-6">
+        <div className="max-w-7xl mx-auto">
+          {notification && <div className={`fixed top-4 right-4 px-6 py-3 rounded-lg shadow-lg text-white z-50 ${getNotificationColor(notification.type)}`}>{notification.message}</div>}
+          {renderNavigation()}
+          <h1 className="text-3xl font-bold text-gray-800 mb-2">Way Bill</h1>
+          <p className="text-gray-600 mb-6">Choose the Doc Nums on the truck, then download the Way Bill. Cartons are added up per brand from the full transfer amounts.</p>
+          <div className="bg-white rounded-lg border p-6 mb-6">
+            <h2 className="text-xl font-bold mb-4">Select Doc Nums (Transfer IDs)</h2>
+            <div className="relative mb-4">
+              <div className="relative">
+                <input type="text" placeholder="Search and add a Doc Num (e.g. PG - 22##### or PDG - 12####)..." value={waybillSearchTerm} onChange={(e) => { setWaybillSearchTerm(e.target.value); setShowWaybillDropdown(true); }} onFocus={() => setShowWaybillDropdown(true)} onBlur={() => setTimeout(() => setShowWaybillDropdown(false), 200)} className="w-full p-3 pl-10 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none" />
+                <div className="absolute left-3 top-3 text-gray-400"><Search size={20} /></div>
+              </div>
+              {showWaybillDropdown && (
+                <div className="absolute z-10 w-full mt-1 bg-white border rounded-lg shadow-xl max-h-60 overflow-y-auto">
+                  {available.map((doc) => (
+                    <div key={doc.doc_num} className="p-3 hover:bg-blue-50 cursor-pointer border-b last:border-0" onMouseDown={(e) => { e.preventDefault(); setWaybillDocNums(prev => [...prev, doc.doc_num]); setWaybillSearchTerm(''); setShowWaybillDropdown(false); }}>
+                      <span className="font-semibold text-gray-800">{doc.doc_num}</span>{doc.doc_date && <span className="text-gray-500 ml-2">- {doc.doc_date}</span>}
+                    </div>
+                  ))}
+                  {available.length === 0 && (<div className="p-3 text-gray-500 italic">No matching Doc Nums found.</div>)}
+                </div>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-2 mb-6">
+              {waybillDocNums.length === 0 && (<p className="text-gray-500 text-sm italic">No Doc Nums selected</p>)}
+              {waybillDocNums.map(id => {
+                const docObj = docNums.find(d => String(d.doc_num) === String(id));
+                return (
+                  <div key={id} className="flex items-center gap-2 bg-blue-100 text-blue-800 px-3 py-1 rounded-full border border-blue-200">
+                    <span className="font-semibold">{docObj && docObj.doc_date ? `${id} - ${docObj.doc_date}` : id}</span>
+                    <button onClick={() => setWaybillDocNums(prev => prev.filter(d => d !== id))} className="hover:text-red-600 transition" title="Remove"><X size={16} /></button>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="flex justify-end gap-3">
+              {waybillDocNums.length > 0 && (<button type="button" onClick={() => setWaybillDocNums([])} className="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 transition">Clear</button>)}
+              <button type="button" onClick={handleDownloadWaybill} disabled={waybillDocNums.length === 0 || isDownloadingWaybill} className="flex items-center gap-2 px-5 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition disabled:bg-gray-300 disabled:cursor-not-allowed">
+                <FileDown size={18} />{isDownloadingWaybill ? 'Preparing...' : 'Download Way Bill'}
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
   // Calculator View
   if (currentPage === 'calculator' && permissions.includes('view_calculator')) {
     const hasCalculated = calculatedProducts.length > 0;
@@ -5790,12 +5849,7 @@ const [overrideDate, setOverrideDate] = useState('');
             )}
             </h1>
             <div className="bg-white rounded-lg border p-6 mb-6">
-              <div className="flex items-center justify-between gap-3 mb-4">
-                <h2 className="text-xl font-bold">Select Doc Nums (Transfer IDs) <span className="text-red-500">*</span></h2>
-                <button type="button" onClick={handleDownloadWaybill} disabled={selectedDocNums.length === 0 || isDownloadingWaybill} title={selectedDocNums.length === 0 ? 'Choose at least one Doc Num' : 'Download the Way Bill for the chosen Doc Nums'} className="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition disabled:bg-gray-300 disabled:cursor-not-allowed">
-                  <FileDown size={18} />{isDownloadingWaybill ? 'Preparing...' : 'Download Way Bill'}
-                </button>
-              </div>
+              <h2 className="text-xl font-bold mb-4">Select Doc Nums (Transfer IDs) <span className="text-red-500">*</span></h2>
               <div className="relative mb-4">
                 <div className="relative">
                   <input type="text" disabled={isLoading || isSaving} placeholder="Search and add a Doc Num (e.g. PG - 22##### or PDG - 12####)..." value={docNumSearchTerm} onChange={(e) => { setDocNumSearchTerm(e.target.value); setShowDocNumDropdown(true); }} onFocus={() => setShowDocNumDropdown(true)} onBlur={() => setTimeout(() => setShowDocNumDropdown(false), 200)} className="w-full p-3 pl-10 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none disabled:bg-gray-100 disabled:cursor-not-allowed" />

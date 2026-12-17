@@ -6,8 +6,11 @@ by hand: brand, cartons, branch, total ton, date. The app already reads those tr
 so it can fill the form in for them.
 
 ## What
-On the Calculator page, once at least one Doc Num is chosen, a **Download Way Bill**
-button downloads `Way Bill.xlsx` filled in from those Doc Nums.
+A separate **Way Bill** page (`/way-bill`, menu button "Way Bill", new permission
+`view_waybill` / "View Way Bill" in Roles) with its own Doc Num search and selection. Once at
+least one Doc Num is chosen, **Download Way Bill** downloads the template filled in from those
+Doc Nums. *(Changed by the user: first built on the Calculator page, then moved to its own page
+with its own permission.)*
 
 - **One line per brand.** Cartons are summed across all chosen Doc Nums. (In the example:
   May Yee Mon 57 = 7 + 50 from two transfers; Excel Care 3; Pai 4; total 112.)
@@ -37,7 +40,7 @@ button downloads `Way Bill.xlsx` filled in from those Doc Nums.
   Calculator uses. *(Changed after review: the earlier "2 decimals" wording could not happen.)*
 - **More than 40 brands** (the form's 2 × 20 lines): the download is refused with a
   message asking to split the Doc Nums. Unlikely in practice.
-- **Who can use it:** anyone who can open the Calculator. DWBI is only read.
+- **Who can use it:** roles with `view_waybill` (page and endpoint). DWBI is only read.
 - **How the file is filled:** the template is kept at `backend/templates/waybill.xlsx`
   and filled by editing its cells directly, so the logo and print settings stay intact
   (openpyxl can drop images from a loaded file).

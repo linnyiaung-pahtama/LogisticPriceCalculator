@@ -5361,7 +5361,7 @@ async def get_products_by_doc_nums(doc_nums: List[str] = Query(..., alias="doc_n
 WAYBILL_TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates", "waybill.xlsx")
 
 @app.get("/waybill")
-async def get_waybill(doc_nums: List[str] = Query(...), user: dict = Depends(require_permission("view_calculator"))):
+async def get_waybill(doc_nums: List[str] = Query(...), user: dict = Depends(require_permission("view_waybill"))):
     if not doc_nums:
         raise HTTPException(status_code=400, detail="No Doc Nums provided")
     pg_nums = [str(d).replace("PG - ", "").replace("PG-", "") for d in doc_nums if not str(d).startswith("PDG")]

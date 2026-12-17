@@ -11,6 +11,7 @@ const DATA_TAB_PERMISSIONS = [
 
 const PAGES = [
   { id: 'calculator', slug: 'calculator' },
+  { id: 'waybill', slug: 'way-bill' },
   { id: 'history', slug: 'history' },
   { id: 'dashboard', slug: 'dashboard', tabs: { rate_cart: 'rate-cart', third_party: 'third-party', cost_comparison: 'cost-comparison' } },
   { id: 'daily_report', slug: 'daily-report', tabs: { item: 'item', township: 'township', submitted: 'submitted' } },
@@ -58,7 +59,7 @@ export function canViewTab(page, tab, permissions = []) {
 }
 
 export function defaultPageFor(permissions = []) {
-  return ['calculator', 'history', 'dashboard', 'data'].find(p => canViewPage(p, permissions)) || '';
+  return ['calculator', 'history', 'dashboard', 'data', 'waybill'].find(p => canViewPage(p, permissions)) || '';
 }
 
 export function defaultTabFor(page, permissions = []) {

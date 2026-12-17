@@ -161,7 +161,7 @@ def _call(monkeypatch, doc_nums, by_table):
     monkeypatch.setattr(main, "get_dwbi_connection", fake_conn)
 
     async def run():
-        resp = await main.get_waybill(doc_nums=doc_nums, user={"id": 1, "permissions": ["view_calculator"]})
+        resp = await main.get_waybill(doc_nums=doc_nums, user={"id": 1, "permissions": ["view_waybill"]})
         body = b"".join([chunk async for chunk in resp.body_iterator])
         return resp, body
 
@@ -203,3 +203,11 @@ def test_control_characters_are_removed():
     data = waybill.build_waybill_lines([row("1", "A", "x", "Bad\x0bBrand\x01", 1, 1)])
     ws = open_result(data)
     assert ws["B9"].value == "BadBrand"
+
+
+def test_endpoint_requires_view_waybill():
+    import inspect
+    dep = inspect.signature(main.get_waybill).parameters["user"].default.dependency
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(dep(current_user={"id": 1, "permissions": ["view_calculator"]}))
+    assert e.value.status_code == 403 and "view_waybill" in e.value.detail

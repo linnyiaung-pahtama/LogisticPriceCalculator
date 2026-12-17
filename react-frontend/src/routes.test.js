@@ -37,3 +37,12 @@ test('permissions', () => {
   expect(defaultTabFor('data', ['view_sd_codes', 'view_rate_carts'])).toBe('sd_codes');
   expect(defaultTabFor('daily_report', [])).toBe('item');
 });
+
+test('way bill page has its own URL and permission', () => {
+  expect(parsePath('/way-bill')).toEqual({ page: 'waybill', tab: null });
+  expect(pathFor('waybill')).toBe('/way-bill');
+  expect(canViewPage('waybill', ['view_calculator'])).toBe(false);
+  expect(canViewPage('waybill', ['view_waybill'])).toBe(true);
+  expect(defaultPageFor(['view_waybill'])).toBe('waybill');
+  expect(defaultPageFor(['view_waybill', 'view_calculator'])).toBe('calculator');
+});
