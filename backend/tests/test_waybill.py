@@ -1,0 +1,113 @@
+import datetime
+import io
+import os
+import sys
+import zipfile
+from decimal import Decimal as D
+
+import openpyxl
+import pytest
+
+BACKEND = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, BACKEND)
+
+import waybill  # noqa: E402
+
+TEMPLATE = os.path.join(BACKEND, "templates", "waybill.xlsx")
+
+
+def row(doc, code, desc, brand, ctns, kg, whs="WT-MLM01"):
+    return {"doc_num": doc, "item_code": code, "description": desc, "brand": brand,
+            "ctns": D(str(ctns)), "weight_kg": D(str(kg)), "to_whs": whs}
+
+
+# Real rows for DocNums 2348698 + 2348700 (cartons already rounded as get_rounded_ctns does).
+SAMPLE = [
+    row("2348700", "3202111003", "May Yee Mon Fish Sauce 40g", "May Yee Mon", 50, "250"),
+    row("2348698", "3202111004", "May Yee Mon Tamarind Fish Paste 40g", "May Yee Mon", 7, "35"),
+    row("2348698", "3401111010", "Maymyo Fresh Classic 20's 500g", "Maymyo Fresh", 1, "16.44"),
+    row("2348698", "4001111002", "Moshi Potato Chips BBQ 65g", "Moshi", 3, "12"),
+    row("2348698", "4501111003", "Excel Care Dish Washing Liquid 5liter", "Excel Care", 1, "20.44"),
+    row("2348698", "4501121001", "Excel Care Surface Cleaner Pine", "Excel Care", 1, "6.2"),
+    row("2348698", "4501121002", "Excel Care Surface Cleaner Lavender", "Excel Care", 1, "6.2"),
+    row("2348698", "4801111001", "Pai Cheese Ring 10g", "Pai Snack", 1, "2"),
+    row("2348698", "4801111002", "Pai Cheese Ball 10g", "Pai Snack", 1, "2"),
+    row("2348698", "4801111003", "Pai Cheese Ring 35g", "Pai Snack", 1, "5.2"),
+    row("2348698", "4801111004", "Pai Cheese Ball 35g", "Pai Snack", 1, "5.2"),
+    row("2348698", "5001121008", "May Kha Lar Tamarind Toffee 125g", "May Kha Lar", 2, "34"),
+    row("2348698", "5501113001", "Sweety Curry Powder 100g", "Sweety", 1, "5"),
+    row("2348698", "5601111002", "Omi Korean Yam Chips 35g", "Omi", 1, "4.5"),
+    row("2348698", "6501112001", "Ovaltine Malt Milk 300g", "Ovaltine", 10, "47"),
+    row("2348698", "6501112002", "Ovaltine Malt Milk 450g", "Ovaltine", 27, "194.4"),
+]
+
+EXPECTED_LINES = [("May Yee Mon", 57), ("Maymyo Fresh", 1), ("Moshi", 3), ("Excel Care", 3),
+                  ("Pai Snack", 4), ("May Kha Lar", 2), ("Sweety", 1), ("Omi", 1), ("Ovaltine", 37)]
+DAY = datetime.date(2026, 12, 14)
+
+
+def template_bytes():
+    with open(TEMPLATE, "rb") as f:
+        return f.read()
+
+
+def open_result(data):
+    return openpyxl.load_workbook(io.BytesIO(waybill.fill_waybill_template(template_bytes(), data, DAY))).active
+
+
+def test_branch_short_code():
+    assert waybill.branch_short_code("WT-MLM01") == "MLM"
+    assert waybill.branch_short_code("DC-YGN01") == "YGN"
+    assert waybill.branch_short_code("") == ""
+
+
+def test_groups_sample_by_brand():
+    data = waybill.build_waybill_lines(SAMPLE)
+    assert [(n, int(c)) for n, c in data["lines"]] == EXPECTED_LINES
+    assert data["total_ctns"] == 109
+    assert data["total_ton"] == D("0.65")
+    assert data["branch"] == "MLM"
+
+
+def test_blank_brand_uses_description():
+    data = waybill.build_waybill_lines([row("1", "A1", "Loose Item", "", 2, 1), row("1", "A2", "Loose Item", None, 1, 1)])
+    assert [(n, int(c)) for n, c in data["lines"]] == [("Loose Item", 3)]
+
+
+def test_more_than_40_lines_raises():
+    rows = [row("1", f"C{i:03}", f"D{i}", f"Brand {i}", 1, 1) for i in range(41)]
+    with pytest.raises(ValueError):
+        waybill.build_waybill_lines(rows)
+
+
+def test_fill_template_cells():
+    ws = open_result(waybill.build_waybill_lines(SAMPLE))
+    assert ws["B9"].value == "May Yee Mon" and ws["C9"].value == 57
+    assert ws["B17"].value == "Ovaltine" and ws["C17"].value == 37
+    assert ws["C29"].value == 109
+    header = ws["A6"].value
+    assert "MLM" in header and "0.65" in header and "14.12.2026" in header
+
+
+def test_fill_template_right_column():
+    rows = [row("1", f"C{i:03}", f"D{i}", f"Brand {i:02}", i + 1, 1) for i in range(25)]
+    ws = open_result(waybill.build_waybill_lines(rows))
+    assert ws["B28"].value == "Brand 19"
+    assert ws["E9"].value == "Brand 20" and ws["F9"].value == 21
+    assert ws["E13"].value == "Brand 24" and ws["E14"].value is None
+
+
+def test_part_cartons_keep_two_decimals():
+    ws = open_result(waybill.build_waybill_lines([row("1", "A", "x", "Half", "0.5", 1)]))
+    assert ws["C9"].value == 0.5
+
+
+def test_fill_keeps_logo_and_escapes():
+    data = waybill.build_waybill_lines([row("1", "A", "x", 'A & B <x> "q"', 1, 1),
+                                        row("1", "B", "x", "မြန်မာ", 2, 1)])
+    out = waybill.fill_waybill_template(template_bytes(), data, DAY)
+    names = zipfile.ZipFile(io.BytesIO(out)).namelist()
+    assert "xl/media/image1.jpeg" in names and "xl/drawings/drawing1.xml" in names
+    ws = openpyxl.load_workbook(io.BytesIO(out)).active
+    assert ws["B9"].value == 'A & B <x> "q"'
+    assert ws["B10"].value == "မြန်မာ"
