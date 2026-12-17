@@ -111,3 +111,89 @@ def test_fill_keeps_logo_and_escapes():
     ws = openpyxl.load_workbook(io.BytesIO(out)).active
     assert ws["B9"].value == 'A & B <x> "q"'
     assert ws["B10"].value == "မြန်မာ"
+
+
+# ---------------- Task 2: GET /waybill endpoint ----------------
+import asyncio  # noqa: E402
+
+from fastapi import HTTPException  # noqa: E402
+
+import main  # noqa: E402
+
+
+def _db_rows(sample):
+    # Column order of the endpoint's SELECT:
+    # ItemCode, Dscription, Brand, ctns, weight, DocNum, WhsCode
+    return [(r["item_code"], r["description"], r["brand"], r["ctns"], r["weight_kg"], r["doc_num"], r["to_whs"])
+            for r in sample]
+
+
+class _Cur:
+    def __init__(self, by_table, calls):
+        self.by_table, self.calls, self.rows = by_table, calls, []
+
+    async def execute(self, sql, params=()):
+        self.calls.append((sql, list(params)))
+        table = "PDG" if "PDG_Transfer_Details" in sql else "PG"
+        self.rows = self.by_table.get(table, [])
+
+    async def fetchall(self):
+        return self.rows
+
+
+class _Conn:
+    def __init__(self, by_table, calls):
+        self.by_table, self.calls = by_table, calls
+
+    async def cursor(self):
+        return _Cur(self.by_table, self.calls)
+
+    async def close(self):
+        pass
+
+
+def _call(monkeypatch, doc_nums, by_table):
+    calls = []
+
+    async def fake_conn():
+        return _Conn(by_table, calls)
+
+    monkeypatch.setattr(main, "get_dwbi_connection", fake_conn)
+
+    async def run():
+        resp = await main.get_waybill(doc_nums=doc_nums, user={"id": 1, "permissions": ["view_calculator"]})
+        body = b"".join([chunk async for chunk in resp.body_iterator])
+        return resp, body
+
+    return asyncio.run(run()), calls
+
+
+def test_endpoint_returns_filled_waybill(monkeypatch):
+    (resp, body), calls = _call(monkeypatch, ["PG - 2348698", "PG - 2348700"], {"PG": _db_rows(SAMPLE)})
+    ws = openpyxl.load_workbook(io.BytesIO(body)).active
+    assert ws["C29"].value == 109 and ws["B9"].value == "May Yee Mon"
+    assert 'filename="WayBill_MLM_' in resp.headers["content-disposition"]
+    assert calls[0][1] == ["2348698", "2348700"]
+
+
+def test_endpoint_reads_pg_and_pdg(monkeypatch):
+    pdg = [row("120001", "9000000001", "Pop Wafer", "Pop", 3, 12)]
+    (resp, body), calls = _call(monkeypatch, ["PG - 2348698", "PDG - 120001"],
+                                {"PG": _db_rows(SAMPLE), "PDG": _db_rows(pdg)})
+    assert any("PG_Transfer_Details" in sql and "PDG_" not in sql for sql, _ in calls)
+    assert any("PDG_Transfer_Details" in sql for sql, p in calls if p == ["120001"])
+    ws = openpyxl.load_workbook(io.BytesIO(body)).active
+    assert ws["C29"].value == 112
+
+
+def test_endpoint_no_rows_is_404(monkeypatch):
+    with pytest.raises(HTTPException) as e:
+        _call(monkeypatch, ["PG - 999"], {})
+    assert e.value.status_code == 404
+
+
+def test_endpoint_too_many_brands_is_400(monkeypatch):
+    rows = [row("1", f"C{i:03}", f"D{i}", f"Brand {i}", 1, 1) for i in range(41)]
+    with pytest.raises(HTTPException) as e:
+        _call(monkeypatch, ["PG - 1"], {"PG": _db_rows(rows)})
+    assert e.value.status_code == 400 and "Split the Doc Nums" in e.value.detail

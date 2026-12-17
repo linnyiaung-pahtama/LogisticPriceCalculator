@@ -28,6 +28,7 @@ from fastapi.concurrency import run_in_threadpool
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from fastapi import Request 
 from dotenv import load_dotenv
+from waybill import build_waybill_lines, fill_waybill_template
 
 load_dotenv()
 
@@ -818,6 +819,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
+    expose_headers=["Content-Disposition"],
 )
 
 @app.get("/health")
@@ -5354,6 +5356,56 @@ async def get_products_by_doc_nums(doc_nums: List[str] = Query(..., alias="doc_n
         
         return {"products": products, "total_weight": total_weight}
     except Exception as e: raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+
+# --- Way Bill download: full transfer amounts per brand, filled into the template ---
+WAYBILL_TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates", "waybill.xlsx")
+
+@app.get("/waybill")
+async def get_waybill(doc_nums: List[str] = Query(...), user: dict = Depends(require_permission("view_calculator"))):
+    if not doc_nums:
+        raise HTTPException(status_code=400, detail="No Doc Nums provided")
+    pg_nums = [str(d).replace("PG - ", "").replace("PG-", "") for d in doc_nums if not str(d).startswith("PDG")]
+    pdg_nums = [str(d).replace("PDG - ", "").replace("PDG-", "") for d in doc_nums if str(d).startswith("PDG")]
+    queries = [
+        ("PG_Transfer_Details", "BatchQtyByCtn", "ItemWeight", pg_nums),
+        ("PDG_Transfer_Details", "QtyCtn", "LineTotalWeight", pdg_nums),
+    ]
+    rows = []
+    try:
+        conn = await get_dwbi_connection()
+        try:
+            cursor = await conn.cursor()
+            for table, ctn_col, weight_col, nums in queries:
+                if not nums:
+                    continue
+                placeholders = ','.join('?' * len(nums))
+                await cursor.execute(
+                    f"SELECT ItemCode, MAX(Dscription), MAX(Brand), SUM({ctn_col}), SUM({weight_col}), DocNum, MAX(WhsCode) "
+                    f"FROM {table} WHERE DocNum IN ({placeholders}) GROUP BY DocNum, ItemCode", nums)
+                for r in await cursor.fetchall():
+                    rows.append({"item_code": r[0] or "", "description": r[1] or "", "brand": r[2] or "",
+                                 "ctns": get_rounded_ctns(r[3]),
+                                 "weight_kg": Decimal(str(r[4])) if r[4] else Decimal("0"),
+                                 "doc_num": str(r[5]), "to_whs": r[6] or ""})
+        finally:
+            await conn.close()
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Database error: {str(e)}")
+
+    if not rows:
+        raise HTTPException(status_code=404, detail="No items found for these Doc Nums")
+    try:
+        data = build_waybill_lines(rows)
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    today = datetime.date.today()
+    with open(WAYBILL_TEMPLATE, "rb") as f:
+        content = fill_waybill_template(f.read(), data, today)
+    filename = f"WayBill_{data['branch'].replace(', ', '-') or 'Branch'}_{today.isoformat()}.xlsx"
+    return StreamingResponse(io.BytesIO(content),
+                             media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                             headers={"Content-Disposition": f'attachment; filename="{filename}"'})
 
 @app.get("/products/{doc_num}")
 async def get_products_by_doc_num(doc_num: str):
