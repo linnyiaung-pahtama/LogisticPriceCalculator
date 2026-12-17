@@ -6,6 +6,7 @@ import datetime
 import calendar
 import time
 import random
+import re
 import smtplib
 import traceback
 from email.message import EmailMessage
@@ -5361,7 +5362,8 @@ async def get_products_by_doc_nums(doc_nums: List[str] = Query(..., alias="doc_n
 WAYBILL_TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates", "waybill.xlsx")
 
 @app.get("/waybill")
-async def get_waybill(doc_nums: List[str] = Query(...), user: dict = Depends(require_permission("view_waybill"))):
+async def get_waybill(doc_nums: List[str] = Query(...), branch: Optional[str] = Query(None),
+                      user: dict = Depends(require_permission("view_waybill"))):
     if not doc_nums:
         raise HTTPException(status_code=400, detail="No Doc Nums provided")
     pg_nums = [str(d).replace("PG - ", "").replace("PG-", "") for d in doc_nums if not str(d).startswith("PDG")]
@@ -5398,11 +5400,14 @@ async def get_waybill(doc_nums: List[str] = Query(...), user: dict = Depends(req
         data = build_waybill_lines(rows)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+    if branch and branch.strip():
+        data["branch"] = branch.strip()  # a Rate Cart Location the user picked replaces the warehouse code
 
     today = datetime.date.today()
     with open(WAYBILL_TEMPLATE, "rb") as f:
         content = fill_waybill_template(f.read(), data, today)
-    filename = f"WayBill_{data['branch'].replace(', ', '-') or 'Branch'}_{today.isoformat()}.xlsx"
+    safe_branch = re.sub(r"[^A-Za-z0-9_]+", "-", data["branch"]).strip("-") or "Branch"
+    filename = f"WayBill_{safe_branch}_{today.isoformat()}.xlsx"
     return StreamingResponse(io.BytesIO(content),
                              media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                              headers={"Content-Disposition": f'attachment; filename="{filename}"'})

@@ -152,7 +152,7 @@ class _Conn:
         pass
 
 
-def _call(monkeypatch, doc_nums, by_table):
+def _call(monkeypatch, doc_nums, by_table, branch=None):
     calls = []
 
     async def fake_conn():
@@ -161,7 +161,7 @@ def _call(monkeypatch, doc_nums, by_table):
     monkeypatch.setattr(main, "get_dwbi_connection", fake_conn)
 
     async def run():
-        resp = await main.get_waybill(doc_nums=doc_nums, user={"id": 1, "permissions": ["view_waybill"]})
+        resp = await main.get_waybill(doc_nums=doc_nums, branch=branch, user={"id": 1, "permissions": ["view_waybill"]})
         body = b"".join([chunk async for chunk in resp.body_iterator])
         return resp, body
 
@@ -211,3 +211,16 @@ def test_endpoint_requires_view_waybill():
     with pytest.raises(HTTPException) as e:
         asyncio.run(dep(current_user={"id": 1, "permissions": ["view_calculator"]}))
     assert e.value.status_code == 403 and "view_waybill" in e.value.detail
+
+
+def test_endpoint_uses_chosen_branch(monkeypatch):
+    (resp, body), _ = _call(monkeypatch, ["PG - 2348698"], {"PG": _db_rows(SAMPLE)}, branch="Mawlamyine (SD)")
+    ws = openpyxl.load_workbook(io.BytesIO(body)).active
+    assert ws["A6"].value.startswith("SD/Branch Name : Mawlamyine (SD) ")
+    assert 'filename="WayBill_Mawlamyine-SD_' in resp.headers["content-disposition"]
+
+
+def test_endpoint_blank_branch_keeps_auto_code(monkeypatch):
+    (resp, body), _ = _call(monkeypatch, ["PG - 2348698"], {"PG": _db_rows(SAMPLE)}, branch="  ")
+    ws = openpyxl.load_workbook(io.BytesIO(body)).active
+    assert ws["A6"].value.startswith("SD/Branch Name : MLM ")

@@ -919,6 +919,7 @@ const PricingApp = () => {
   const [isDownloadingWaybill, setIsDownloadingWaybill] = useState(false);
   // Way Bill page keeps its own Doc Num selection, separate from the Calculator's.
   const [waybillDocNums, setWaybillDocNums] = useState([]);
+  const [waybillBranch, setWaybillBranch] = useState('');
   const [waybillSearchTerm, setWaybillSearchTerm] = useState('');
   const [showWaybillDropdown, setShowWaybillDropdown] = useState(false);
   const [docNumSearchTerm, setDocNumSearchTerm] = useState('');
@@ -2519,7 +2520,8 @@ const [overrideDate, setOverrideDate] = useState('');
     if (waybillDocNums.length === 0 || isDownloadingWaybill) return;
     setIsDownloadingWaybill(true);
     try {
-      const query = waybillDocNums.map(d => `doc_nums=${encodeURIComponent(d)}`).join('&');
+      let query = waybillDocNums.map(d => `doc_nums=${encodeURIComponent(d)}`).join('&');
+      if (waybillBranch) query += `&branch=${encodeURIComponent(waybillBranch)}`;
       const response = await authFetch(`${API_URL}/waybill?${query}`);
       if (response.ok) {
         const disposition = response.headers.get('Content-Disposition') || '';
@@ -5764,6 +5766,13 @@ const [overrideDate, setOverrideDate] = useState('');
                   </div>
                 );
               })}
+            </div>
+            <div className="mb-6 max-w-md">
+              <label htmlFor="waybill-branch" className="block text-sm font-semibold text-gray-700 mb-1">SD/Branch Name</label>
+              <select id="waybill-branch" value={waybillBranch} onChange={(e) => setWaybillBranch(e.target.value)} className="w-full p-3 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none">
+                <option value="">Auto (from the Doc Nums' warehouse)</option>
+                {refRateCartLocations.map((loc) => (<option key={loc.id} value={loc.name}>{loc.name}</option>))}
+              </select>
             </div>
             <div className="flex justify-end gap-3">
               {waybillDocNums.length > 0 && (<button type="button" onClick={() => setWaybillDocNums([])} className="px-4 py-2 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 transition">Clear</button>)}
