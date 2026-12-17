@@ -914,7 +914,8 @@ const PricingApp = () => {
   const [editedItems, setEditedItems] = useState({});
   
   const [docNums, setDocNums] = useState([]); 
-  const [selectedDocNums, setSelectedDocNums] = useState([]); 
+  const [selectedDocNums, setSelectedDocNums] = useState([]);
+  const [isDownloadingWaybill, setIsDownloadingWaybill] = useState(false);
   const [docNumSearchTerm, setDocNumSearchTerm] = useState('');
   const [showDocNumDropdown, setShowDocNumDropdown] = useState(false);
   
@@ -2507,6 +2508,25 @@ const [overrideDate, setOverrideDate] = useState('');
       } else { const error = await response.json(); showNotification(getErrorMessage(error), 'error'); }
     } catch (error) { showNotification(`Error downloading file: ${error.message}`, 'error'); }
     finally { setDownloadingHistoryIds(prev => prev.filter(id => id !== record.id)); }
+  };
+
+  const handleDownloadWaybill = async () => {
+    if (selectedDocNums.length === 0 || isDownloadingWaybill) return;
+    setIsDownloadingWaybill(true);
+    try {
+      const query = selectedDocNums.map(d => `doc_nums=${encodeURIComponent(d)}`).join('&');
+      const response = await authFetch(`${API_URL}/waybill?${query}`);
+      if (response.ok) {
+        const disposition = response.headers.get('Content-Disposition') || '';
+        const match = disposition.match(/filename="?([^";]+)"?/);
+        const blob = await response.blob();
+        const url = window.URL.createObjectURL(blob);
+        const a = document.createElement('a'); a.href = url; a.download = match ? match[1] : 'WayBill.xlsx';
+        document.body.appendChild(a); a.click(); window.URL.revokeObjectURL(url); document.body.removeChild(a);
+        showNotification('Way Bill downloaded', 'success');
+      } else { const error = await response.json(); showNotification(getErrorMessage(error), 'error'); }
+    } catch (error) { showNotification(`Error downloading Way Bill: ${error.message}`, 'error'); }
+    finally { setIsDownloadingWaybill(false); }
   };
 
   const handleExportExcel = async () => {
@@ -5770,7 +5790,12 @@ const [overrideDate, setOverrideDate] = useState('');
             )}
             </h1>
             <div className="bg-white rounded-lg border p-6 mb-6">
-              <h2 className="text-xl font-bold mb-4">Select Doc Nums (Transfer IDs) <span className="text-red-500">*</span></h2>
+              <div className="flex items-center justify-between gap-3 mb-4">
+                <h2 className="text-xl font-bold">Select Doc Nums (Transfer IDs) <span className="text-red-500">*</span></h2>
+                <button type="button" onClick={handleDownloadWaybill} disabled={selectedDocNums.length === 0 || isDownloadingWaybill} title={selectedDocNums.length === 0 ? 'Choose at least one Doc Num' : 'Download the Way Bill for the chosen Doc Nums'} className="flex items-center gap-2 px-4 py-2 bg-green-600 text-white rounded-lg hover:bg-green-700 transition disabled:bg-gray-300 disabled:cursor-not-allowed">
+                  <FileDown size={18} />{isDownloadingWaybill ? 'Preparing...' : 'Download Way Bill'}
+                </button>
+              </div>
               <div className="relative mb-4">
                 <div className="relative">
                   <input type="text" disabled={isLoading || isSaving} placeholder="Search and add a Doc Num (e.g. PG - 22##### or PDG - 12####)..." value={docNumSearchTerm} onChange={(e) => { setDocNumSearchTerm(e.target.value); setShowDocNumDropdown(true); }} onFocus={() => setShowDocNumDropdown(true)} onBlur={() => setTimeout(() => setShowDocNumDropdown(false), 200)} className="w-full p-3 pl-10 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none disabled:bg-gray-100 disabled:cursor-not-allowed" />

@@ -1,0 +1,57 @@
+# Way Bill download — design (short)
+
+## Why
+Logistics staff copy each truck's Doc Nums (Transfer Summaries) onto the paper Way Bill
+by hand: brand, cartons, branch, total ton, date. The app already reads those transfers,
+so it can fill the form in for them.
+
+## What
+On the Calculator page, once at least one Doc Num is chosen, a **Download Way Bill**
+button downloads `Way Bill.xlsx` filled in from those Doc Nums.
+
+- **One line per brand.** Cartons are summed across all chosen Doc Nums. (In the example:
+  May Yee Mon 57 = 7 + 50 from two transfers; Excel Care 3; Pai 4; total 112.)
+- **Full transfer amounts.** Cartons and weight come straight from the transfer details
+  (PG_Transfer_Details / PDG_Transfer_Details): the Transfer Summary figures, not the
+  Calculator's remaining or edited amounts. *(User's decision.)*
+- **Total Carton** = sum of the lines. **Total Ton** = total transfer weight (kg) / 1000.
+- **SD/Branch Name**, **Total Ton** and **Date** go into the header line.
+- **Remark** stays blank. Sign and Name boxes stay blank. *(User's decision.)*
+
+## Approaches
+1. **Fill the user's real template on the server** — chosen. Exact look, logo and A4
+   print setup; changing the layout later is just swapping the file.
+2. Draw the sheet from code like the other exports — approximate look, layout changes
+   need code.
+3. Build it in the browser — new frontend library, no better result.
+
+## Calls I made (correct any)
+- **Branch name:** the short code from the To warehouse, `WT-MLM01` → `MLM` (drop the
+  prefix up to `-` and the trailing digits). Several different To warehouses → joined
+  with `, `.
+- **Date:** the download day, written `14.12.2026` like the paper form.
+- **Order of lines:** brands in the order they first appear, by Doc Num then item code.
+- **Item with no brand:** listed under its item description.
+- **Carton numbers:** whole numbers shown without decimals; part cartons to 2 decimals.
+- **More than 40 brands** (the form's 2 × 20 lines): the download is refused with a
+  message asking to split the Doc Nums. Unlikely in practice.
+- **Who can use it:** anyone who can open the Calculator. DWBI is only read.
+- **How the file is filled:** the template is kept at `backend/templates/waybill.xlsx`
+  and filled by editing its cells directly, so the logo and print settings stay intact
+  (openpyxl can drop images from a loaded file).
+- **File name:** `WayBill_<branch>_<yyyy-mm-dd>.xlsx`.
+
+## Checked against real data (DocNums 2348698 + 2348700, both PG)
+- DocNum = the Transfer No. on the Transfer Summary.
+- Brand holds readable names: `May Yee Mon`, `Excel Care`, `Ovaltine`, but also
+  `Pai Snack` and `Maymyo Fresh` (staff wrote "Pai", "Maymyo"). The waybill shows the
+  Brand value as stored.
+- Cartons can be stored as 26.999999 → rounded with the existing `get_rounded_ctns`
+  (→ 27).
+- Weight is in kg: 645.58 kg for these two → Total Ton `0.65` (2 decimals, rounded).
+- Expected waybill for these two: May Yee Mon 57, Maymyo Fresh 1, Moshi 3, Excel Care 3,
+  Pai Snack 4, May Kha Lar 2, Sweety 1, Omi 1, Ovaltine 37 → Total Carton 109 (the paper's
+  112 adds 3 "Pop" cartons from a third Doc Num).
+
+## Not doing
+Cost in Remark; the handwritten "109"; POSM items; saving waybills in the app.
