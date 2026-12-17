@@ -197,3 +197,9 @@ def test_endpoint_too_many_brands_is_400(monkeypatch):
     with pytest.raises(HTTPException) as e:
         _call(monkeypatch, ["PG - 1"], {"PG": _db_rows(rows)})
     assert e.value.status_code == 400 and "Split the Doc Nums" in e.value.detail
+
+
+def test_control_characters_are_removed():
+    data = waybill.build_waybill_lines([row("1", "A", "x", "Bad\x0bBrand\x01", 1, 1)])
+    ws = open_result(data)
+    assert ws["B9"].value == "BadBrand"

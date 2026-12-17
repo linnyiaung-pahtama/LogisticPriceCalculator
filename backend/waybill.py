@@ -14,6 +14,7 @@ MAX_WAYBILL_LINES = 40
 ROWS_PER_COLUMN = 20
 FIRST_ROW = 9
 SHEET = "xl/worksheets/sheet1.xml"
+_XML_INVALID = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 
 
 def branch_short_code(whs: str) -> str:
@@ -63,7 +64,8 @@ def _set_cell(xml: str, ref: str, value) -> str:
     if isinstance(value, Decimal):
         cell = f'<c r="{ref}"{s}><v>{_number(value)}</v></c>'
     else:
-        cell = f'<c r="{ref}"{s} t="inlineStr"><is><t xml:space="preserve">{escape(str(value))}</t></is></c>'
+        text = _XML_INVALID.sub("", str(value))  # characters XML 1.0 forbids make Excel refuse the file
+        cell = f'<c r="{ref}"{s} t="inlineStr"><is><t xml:space="preserve">{escape(text)}</t></is></c>'
     return xml[:m.start()] + cell + xml[m.end():]
 
 

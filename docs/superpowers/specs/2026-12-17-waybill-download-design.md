@@ -32,7 +32,9 @@ button downloads `Way Bill.xlsx` filled in from those Doc Nums.
 - **Date:** the download day, written `14.12.2026` like the paper form.
 - **Order of lines:** brands in the order they first appear, by Doc Num then item code.
 - **Item with no brand:** listed under its item description.
-- **Carton numbers:** whole numbers shown without decimals; part cartons to 2 decimals.
+- **Carton numbers:** each item line is rounded with the app's existing `get_rounded_ctns`
+  (whole cartons; a line with only loose pieces counts as 1), the same carton numbers the
+  Calculator uses. *(Changed after review: the earlier "2 decimals" wording could not happen.)*
 - **More than 40 brands** (the form's 2 × 20 lines): the download is refused with a
   message asking to split the Doc Nums. Unlikely in practice.
 - **Who can use it:** anyone who can open the Calculator. DWBI is only read.
