@@ -1159,6 +1159,7 @@ const [overrideDate, setOverrideDate] = useState('');
       const lowerValue = trimmedNewValue.toLowerCase();
       if (type === 'locations') isDuplicate = refLocations.some(item => item.id !== id && item.name.toLowerCase() === lowerValue);
       else if (type === 'rate-cart-locations') isDuplicate = refRateCartLocations.some(item => item.id !== id && item.name.toLowerCase() === lowerValue);
+      else if (type === 'waybill-branches') isDuplicate = refWaybillBranches.some(item => item.id !== id && item.name.toLowerCase() === lowerValue);
       else if (type === 'uoms') isDuplicate = refUOMs.some(item => item.id !== id && item.name.toLowerCase() === lowerValue);
       else if (type === 'channels') isDuplicate = refChannels.some(item => item.id !== id && item.name.toLowerCase() === lowerValue);
       else if (type === 'departments') isDuplicate = refDepartments.some(item => item.id !== id && item.name.toLowerCase() === lowerValue);
@@ -1233,6 +1234,7 @@ const [overrideDate, setOverrideDate] = useState('');
   };
   const [refLocations, setRefLocations] = useState([]);
   const [refRateCartLocations, setRefRateCartLocations] = useState([]); 
+  const [refWaybillBranches, setRefWaybillBranches] = useState([]);
   const [refUOMs, setRefUOMs] = useState([]);
   const [refChannels, setRefChannels] = useState([]); 
   const [selectedChannel, setSelectedChannel] = useState(''); 
@@ -1734,6 +1736,9 @@ const [overrideDate, setOverrideDate] = useState('');
           const rcLocResp = await authFetch(`${API_URL}/references/rate-cart-locations`);
           if (rcLocResp.ok) setRefRateCartLocations(await rcLocResp.json()); 
 
+          const wbBranchResp = await authFetch(`${API_URL}/references/waybill-branches`);
+          if (wbBranchResp.ok) setRefWaybillBranches(await wbBranchResp.json());
+
           const uomResp = await authFetch(`${API_URL}/references/uoms`);
           if (uomResp.ok) setRefUOMs(await uomResp.json());
 
@@ -2023,6 +2028,7 @@ const [overrideDate, setOverrideDate] = useState('');
       const lowerValue = trimmedValue.toLowerCase();
       if (type === 'locations') isDuplicate = refLocations.some(item => item.name.toLowerCase() === lowerValue);
       else if (type === 'rate-cart-locations') isDuplicate = refRateCartLocations.some(item => item.name.toLowerCase() === lowerValue);
+      else if (type === 'waybill-branches') isDuplicate = refWaybillBranches.some(item => item.name.toLowerCase() === lowerValue);
       else if (type === 'uoms') isDuplicate = refUOMs.some(item => item.name.toLowerCase() === lowerValue);
       else if (type === 'channels') isDuplicate = refChannels.some(item => item.name.toLowerCase() === lowerValue);
       else if (type === 'departments') isDuplicate = refDepartments.some(item => item.name.toLowerCase() === lowerValue);
@@ -4805,6 +4811,38 @@ const [overrideDate, setOverrideDate] = useState('');
                         </div>
                     </div>
 
+                    <div className="bg-white rounded-lg shadow-md p-6">
+                        <h2 className="text-xl font-bold mb-4 text-indigo-700">Way Bill SD/Branch Names</h2>
+                        <p className="text-sm text-gray-500 mb-4">Choices for "SD/Branch Name" on the Way Bill page.</p>
+                        {permissions.includes('add_reference') && (
+                            <div className="flex gap-2 mb-4">
+                                <input disabled={isSaving} type="text" placeholder="New SD/Branch Name..." className="border p-2 rounded flex-1" id="new-wb-branch" />
+                                <button disabled={isSaving} onClick={() => { addReference('waybill-branches', document.getElementById('new-wb-branch').value); document.getElementById('new-wb-branch').value = ''; }} className="bg-green-600 text-white px-4 py-2 rounded hover:bg-green-700 disabled:opacity-70 disabled:cursor-not-allowed">Add</button>
+                            </div>
+                        )}
+                        <div className="border rounded max-h-96 overflow-y-auto">
+                            {refWaybillBranches.map((loc) => (
+                                <div key={loc.id} className="flex justify-between items-center p-3 border-b last:border-0 hover:bg-gray-50">
+                                    {editingRef.type === 'waybill-branches' && editingRef.id === loc.id ? (
+                                        <div className="flex gap-2 w-full">
+                                            <input type="text" value={editingRef.newValue} onChange={e => setEditingRef({...editingRef, newValue: e.target.value})} className="border p-1 rounded flex-1 text-sm" />
+                                            <button onClick={() => editReference('waybill-branches', loc.id, loc.name, editingRef.newValue)} className="text-green-600 hover:text-green-800"><CheckCircle size={18} /></button>
+                                            <button onClick={() => setEditingRef({ type: null, id: null, originalValue: '', newValue: '' })} className="text-gray-500 hover:text-gray-700"><X size={18} /></button>
+                                        </div>
+                                    ) : (
+                                        <>
+                                            <span>{loc.name}</span>
+                                            <div className="flex gap-2">
+                                                {permissions.includes('edit_reference') && <button disabled={isDeleting || isSaving} onClick={() => setEditingRef({ type: 'waybill-branches', id: loc.id, originalValue: loc.name, newValue: loc.name })} className="text-blue-500 hover:text-blue-700"><Edit2 size={16} /></button>}
+                                                {permissions.includes('delete_reference') && <button disabled={isDeleting || isSaving} onClick={() => deleteReference('waybill-branches', loc.id, loc.name)} className="text-red-500 hover:text-red-700"><X size={18} /></button>}
+                                            </div>
+                                        </>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+
                     {/* MAPPING CARD */}
                     <div className="bg-white rounded-lg shadow-md p-6 xl:col-span-2">
                         <h2 className="text-xl font-bold mb-4 text-rose-700">Location to Branch Mapping</h2>
@@ -5771,7 +5809,7 @@ const [overrideDate, setOverrideDate] = useState('');
               <label htmlFor="waybill-branch" className="block text-sm font-semibold text-gray-700 mb-1">SD/Branch Name</label>
               <select id="waybill-branch" value={waybillBranch} onChange={(e) => setWaybillBranch(e.target.value)} className="w-full p-3 border rounded-lg focus:ring-2 focus:ring-blue-500 focus:outline-none">
                 <option value="">Auto (from the Doc Nums' warehouse)</option>
-                {refRateCartLocations.map((loc) => (<option key={loc.id} value={loc.name}>{loc.name}</option>))}
+                {refWaybillBranches.map((b) => (<option key={b.id} value={b.name}>{b.name}</option>))}
               </select>
             </div>
             <div className="flex justify-end gap-3">

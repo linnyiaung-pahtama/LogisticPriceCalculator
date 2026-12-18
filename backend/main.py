@@ -509,6 +509,15 @@ async def startup_db():
             )
         """)
 
+        # SD/Branch Names offered on the Way Bill page
+        await cursor.execute("""
+            IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='Waybill_Branches' AND xtype='U')
+            CREATE TABLE Waybill_Branches (
+                id   INT IDENTITY(1,1) PRIMARY KEY,
+                name NVARCHAR(255) UNIQUE
+            )
+        """)
+
         await cursor.execute("""
             IF NOT EXISTS (SELECT * FROM sysobjects WHERE name='UOMs' AND xtype='U')
             CREATE TABLE UOMs (
@@ -678,7 +687,7 @@ async def startup_db():
                 END
             """)
             
-        tables_to_update_created_only = ['Locations', 'Rate_Cart_Locations', 'UOMs', 'Channels', 'Departments', 'Location_Mapping']
+        tables_to_update_created_only = ['Locations', 'Rate_Cart_Locations', 'Waybill_Branches', 'UOMs', 'Channels', 'Departments', 'Location_Mapping']
         for table in tables_to_update_created_only:
             await cursor.execute(f"""
                 IF COL_LENGTH('{table}', 'created_at') IS NULL
@@ -3187,6 +3196,81 @@ async def delete_ref_rate_cart_location(location_id: int, user: dict = Depends(r
         await conn.commit()
         await conn.close()
         await log_user_activity(user['id'], "DELETE_REFERENCE", f"Deleted rate cart location: {row[0]}")
+        return {"message": "Deleted successfully"}
+    except HTTPException: raise
+    except Exception as e: raise HTTPException(status_code=500, detail=f"Error: {str(e)}")
+
+@app.get("/references/waybill-branches")
+async def get_ref_waybill_branches():
+    try:
+        conn = await get_logistic_connection()
+        cursor = await conn.cursor()
+        await cursor.execute("SELECT id, name FROM Waybill_Branches ORDER BY name")
+        rows = await cursor.fetchall()
+        await conn.close()
+        return [{"id": row[0], "name": row[1]} for row in rows]
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Error: {str(e)}")
+
+def _is_unique_violation(e: Exception) -> bool:
+    return "UNIQUE" in str(e).upper() or "duplicate" in str(e).lower() or "Violation" in str(e)
+
+@app.post("/references/waybill-branches")
+async def add_ref_waybill_branch(item: ReferenceItem, user: dict = Depends(require_permission("add_reference"))):
+    try:
+        conn = await get_logistic_connection()
+        cursor = await conn.cursor()
+        try:
+            now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            await cursor.execute("INSERT INTO Waybill_Branches (name, created_at, created_by) VALUES (?, ?, ?)", (item.name, now_str, user['id']))
+            await conn.commit()
+        except Exception as e:
+            if _is_unique_violation(e):
+                raise HTTPException(status_code=400, detail="SD/Branch Name already exists")
+            raise
+        finally:
+            await conn.close()
+        await log_user_activity(user['id'], "ADD_REFERENCE", f"Added way bill SD/branch name: {item.name}")
+        return {"message": "Added successfully"}
+    except HTTPException: raise
+    except Exception as e: raise HTTPException(status_code=500, detail=f"Error: {str(e)}")
+
+@app.put("/references/waybill-branches")
+async def edit_ref_waybill_branch(item: ReferenceEditItem, user: dict = Depends(require_permission("edit_reference"))):
+    try:
+        conn = await get_logistic_connection()
+        cursor = await conn.cursor()
+        try:
+            now_str = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+            await cursor.execute("UPDATE Waybill_Branches SET name = ?, edited_at = ?, edited_by = ? WHERE id = ?", (item.new_name, now_str, user['id'], item.id))
+            if cursor.rowcount == 0:
+                raise HTTPException(status_code=404, detail="Not found")
+            await conn.commit()
+        finally:
+            await conn.close()
+        await log_user_activity(user['id'], "EDIT_REFERENCE", f"Edited way bill SD/branch name (id {item.id}) to {item.new_name}")
+        return {"message": "Edited successfully"}
+    except HTTPException: raise
+    except Exception as e:
+        if _is_unique_violation(e):
+            raise HTTPException(status_code=400, detail="SD/Branch Name already exists")
+        raise HTTPException(status_code=500, detail=f"Error: {str(e)}")
+
+@app.delete("/references/waybill-branches/{branch_id}")
+async def delete_ref_waybill_branch(branch_id: int, user: dict = Depends(require_permission("delete_reference"))):
+    try:
+        conn = await get_logistic_connection()
+        cursor = await conn.cursor()
+        try:
+            await cursor.execute("SELECT name FROM Waybill_Branches WHERE id = ?", (branch_id,))
+            row = await cursor.fetchone()
+            if not row:
+                raise HTTPException(status_code=404, detail="Not found")
+            await cursor.execute("DELETE FROM Waybill_Branches WHERE id = ?", (branch_id,))
+            await conn.commit()
+        finally:
+            await conn.close()
+        await log_user_activity(user['id'], "DELETE_REFERENCE", f"Deleted way bill SD/branch name: {row[0]}")
         return {"message": "Deleted successfully"}
     except HTTPException: raise
     except Exception as e: raise HTTPException(status_code=500, detail=f"Error: {str(e)}")

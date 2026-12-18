@@ -39,8 +39,10 @@ with its own permission.)*
   so 0.3 shows as 0.3 and 1.333333 as 1.33. Brand lines and Total Carton add these up.
   *(Decided by the user on 2026-12-17; before that, part cartons were rounded to whole
   cartons with `get_rounded_ctns`, so 0.3 showed as 1.)*
-- **Optional SD/Branch Name:** picked from Rate Cart Locations on the page; "Auto" uses the
-  short code from the destination warehouse.
+- **Optional SD/Branch Name:** picked on the page from its own reference list, References >
+  "Way Bill SD/Branch Names" (table `Waybill_Branches`, managed like Rate Cart Locations with
+  the add/edit/delete_reference permissions). "Auto" uses the short code from the
+  destination warehouse.
 - **More than 40 brands** (the form's 2 × 20 lines): the download is refused with a
   message asking to split the Doc Nums. Unlikely in practice.
 - **Who can use it:** roles with `view_waybill` (page and endpoint). DWBI is only read.
