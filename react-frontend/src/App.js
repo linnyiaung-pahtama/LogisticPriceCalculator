@@ -920,6 +920,9 @@ const PricingApp = () => {
   // Way Bill page keeps its own Doc Num selection, separate from the Calculator's.
   const [waybillDocNums, setWaybillDocNums] = useState([]);
   const [waybillBranch, setWaybillBranch] = useState('');
+  const [waybillPreview, setWaybillPreview] = useState(null);
+  const [waybillPreviewError, setWaybillPreviewError] = useState('');
+  const [isLoadingWaybillPreview, setIsLoadingWaybillPreview] = useState(false);
   const [waybillSearchTerm, setWaybillSearchTerm] = useState('');
   const [showWaybillDropdown, setShowWaybillDropdown] = useState(false);
   const [docNumSearchTerm, setDocNumSearchTerm] = useState('');
@@ -2522,13 +2525,42 @@ const [overrideDate, setOverrideDate] = useState('');
     finally { setDownloadingHistoryIds(prev => prev.filter(id => id !== record.id)); }
   };
 
+  const waybillQuery = () => {
+    let query = waybillDocNums.map(d => `doc_nums=${encodeURIComponent(d)}`).join('&');
+    if (waybillBranch) query += `&branch=${encodeURIComponent(waybillBranch)}`;
+    return query;
+  };
+
+  // Live preview: refresh shortly after the Doc Nums or SD/Branch Name change.
+  useEffect(() => {
+    if (currentPage !== 'waybill' || !token || waybillDocNums.length === 0) {
+      setWaybillPreview(null); setWaybillPreviewError(''); setIsLoadingWaybillPreview(false);
+      return;
+    }
+    let cancelled = false;
+    setIsLoadingWaybillPreview(true);
+    const timer = setTimeout(async () => {
+      try {
+        const response = await authFetch(`${API_URL}/waybill/preview?${waybillQuery()}`);
+        const data = await response.json();
+        if (cancelled) return;
+        if (response.ok) { setWaybillPreview(data); setWaybillPreviewError(''); }
+        else { setWaybillPreview(null); setWaybillPreviewError(getErrorMessage(data)); }
+      } catch (error) {
+        if (!cancelled) { setWaybillPreview(null); setWaybillPreviewError(`Could not load preview: ${error.message}`); }
+      } finally {
+        if (!cancelled) setIsLoadingWaybillPreview(false);
+      }
+    }, 300);
+    return () => { cancelled = true; clearTimeout(timer); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentPage, token, waybillDocNums, waybillBranch]);
+
   const handleDownloadWaybill = async () => {
     if (waybillDocNums.length === 0 || isDownloadingWaybill) return;
     setIsDownloadingWaybill(true);
     try {
-      let query = waybillDocNums.map(d => `doc_nums=${encodeURIComponent(d)}`).join('&');
-      if (waybillBranch) query += `&branch=${encodeURIComponent(waybillBranch)}`;
-      const response = await authFetch(`${API_URL}/waybill?${query}`);
+      const response = await authFetch(`${API_URL}/waybill?${waybillQuery()}`);
       if (response.ok) {
         const disposition = response.headers.get('Content-Disposition') || '';
         const match = disposition.match(/filename="?([^";]+)"?/);
@@ -5819,6 +5851,44 @@ const [overrideDate, setOverrideDate] = useState('');
               </button>
             </div>
           </div>
+          {waybillDocNums.length > 0 && (() => {
+            const fmt = (n) => Number(n).toLocaleString('en-US', { maximumFractionDigits: 2 });
+            const columns = waybillPreview ? [waybillPreview.lines.slice(0, 20), waybillPreview.lines.slice(20)].filter(c => c.length) : [];
+            return (
+              <div className="bg-white rounded-lg border p-6 mb-6" data-testid="waybill-preview">
+                <div className="flex items-center justify-between mb-4">
+                  <h2 className="text-xl font-bold">Preview</h2>
+                  {isLoadingWaybillPreview && <span className="text-sm text-gray-500">Updating...</span>}
+                </div>
+                {waybillPreviewError && <p className="text-red-600">{waybillPreviewError}</p>}
+                {!waybillPreviewError && !waybillPreview && <p className="text-gray-500 italic">Loading preview...</p>}
+                {waybillPreview && (
+                  <div className={isLoadingWaybillPreview ? 'opacity-60' : ''}>
+                    <div className="flex flex-wrap gap-x-10 gap-y-1 mb-4 text-gray-800">
+                      <span><span className="font-semibold">SD/Branch Name :</span> {waybillPreview.branch || '—'}</span>
+                      <span><span className="font-semibold">Total Ton :</span> {fmt(waybillPreview.total_ton)}</span>
+                      <span><span className="font-semibold">Date :</span> {waybillPreview.date}</span>
+                    </div>
+                    <div className={`grid gap-6 ${columns.length > 1 ? 'md:grid-cols-2' : 'max-w-xl'}`}>
+                      {columns.map((col, ci) => (
+                        <table key={ci} className="w-full border text-sm self-start">
+                          <thead className="bg-gray-100">
+                            <tr><th className="border px-3 py-2 text-left w-12">No.</th><th className="border px-3 py-2 text-left">Brand</th><th className="border px-3 py-2 text-right w-28">Carton</th></tr>
+                          </thead>
+                          <tbody>
+                            {col.map((line, i) => (
+                              <tr key={i}><td className="border px-3 py-1 text-gray-500">{ci * 20 + i + 1}</td><td className="border px-3 py-1">{line.name}</td><td className="border px-3 py-1 text-right">{fmt(line.ctns)}</td></tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      ))}
+                    </div>
+                    <p className="mt-4 text-lg"><span className="font-semibold">Total Carton :</span> {fmt(waybillPreview.total_ctns)}</p>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </div>
       </div>
     );

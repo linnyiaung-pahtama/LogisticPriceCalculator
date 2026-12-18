@@ -5445,9 +5445,8 @@ async def get_products_by_doc_nums(doc_nums: List[str] = Query(..., alias="doc_n
 # --- Way Bill download: full transfer amounts per brand, filled into the template ---
 WAYBILL_TEMPLATE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "templates", "waybill.xlsx")
 
-@app.get("/waybill")
-async def get_waybill(doc_nums: List[str] = Query(...), branch: Optional[str] = Query(None),
-                      user: dict = Depends(require_permission("view_waybill"))):
+async def _load_waybill(doc_nums: List[str], branch: Optional[str]) -> dict:
+    """Read the transfers (DWBI, read-only) and group them into Way Bill lines."""
     if not doc_nums:
         raise HTTPException(status_code=400, detail="No Doc Nums provided")
     pg_nums = [str(d).replace("PG - ", "").replace("PG-", "") for d in doc_nums if not str(d).startswith("PDG")]
@@ -5486,8 +5485,25 @@ async def get_waybill(doc_nums: List[str] = Query(...), branch: Optional[str] = 
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     if branch and branch.strip():
-        data["branch"] = branch.strip()  # a Rate Cart Location the user picked replaces the warehouse code
+        data["branch"] = branch.strip()  # an SD/Branch Name the user picked replaces the warehouse code
+    return data
 
+@app.get("/waybill/preview")
+async def get_waybill_preview(doc_nums: List[str] = Query(...), branch: Optional[str] = Query(None),
+                              user: dict = Depends(require_permission("view_waybill"))):
+    data = await _load_waybill(doc_nums, branch)
+    return {
+        "branch": data["branch"],
+        "date": datetime.date.today().strftime("%d.%m.%Y"),
+        "total_ton": float(data["total_ton"]),
+        "total_ctns": float(data["total_ctns"]),
+        "lines": [{"name": name, "ctns": float(ctns)} for name, ctns in data["lines"]],
+    }
+
+@app.get("/waybill")
+async def get_waybill(doc_nums: List[str] = Query(...), branch: Optional[str] = Query(None),
+                      user: dict = Depends(require_permission("view_waybill"))):
+    data = await _load_waybill(doc_nums, branch)
     today = datetime.date.today()
     with open(WAYBILL_TEMPLATE, "rb") as f:
         content = fill_waybill_template(f.read(), data, today)

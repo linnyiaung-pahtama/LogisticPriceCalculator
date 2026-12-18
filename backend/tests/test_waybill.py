@@ -236,3 +236,42 @@ def test_endpoint_shows_part_cartons_to_two_decimals(monkeypatch):
     got = {ws[f"B{r}"].value: ws[f"C{r}"].value for r in range(9, 13)}
     assert got == {"Loose": 0.3, "Ovaltine": 27, "Thirds": 1.33, "Empty": 0}
     assert ws["C29"].value == 28.63
+
+
+# ---------------- GET /waybill/preview ----------------
+def _preview(monkeypatch, doc_nums, by_table, branch=None):
+    async def fake_conn():
+        return _Conn(by_table, [])
+
+    monkeypatch.setattr(main, "get_dwbi_connection", fake_conn)
+    return asyncio.run(main.get_waybill_preview(doc_nums=doc_nums, branch=branch,
+                                                user={"id": 1, "permissions": ["view_waybill"]}))
+
+
+def test_preview_matches_the_download(monkeypatch):
+    p = _preview(monkeypatch, ["PG - 2348698", "PG - 2348700"], {"PG": _db_rows(SAMPLE)})
+    assert p["branch"] == "MLM" and p["total_ctns"] == 109 and p["total_ton"] == 0.65
+    assert p["date"] == datetime.date.today().strftime("%d.%m.%Y")
+    assert p["lines"][0] == {"name": "May Yee Mon", "ctns": 57}
+    assert [l["name"] for l in p["lines"]] == ["May Yee Mon", "Maymyo Fresh", "Moshi", "Excel Care", "Pai Snack",
+                                              "May Kha Lar", "Sweety", "Omi", "Ovaltine"]
+
+
+def test_preview_part_cartons_and_chosen_branch(monkeypatch):
+    rows = [row("1", "A1", "Loose A", "Loose", "0.3000000000000000000", 1)]
+    p = _preview(monkeypatch, ["PG - 1"], {"PG": _db_rows(rows)}, branch=" Bago ")
+    assert p["lines"] == [{"name": "Loose", "ctns": 0.3}] and p["branch"] == "Bago"
+
+
+def test_preview_no_rows_is_404(monkeypatch):
+    with pytest.raises(HTTPException) as e:
+        _preview(monkeypatch, ["PG - 999"], {})
+    assert e.value.status_code == 404
+
+
+def test_preview_requires_view_waybill():
+    import inspect
+    dep = inspect.signature(main.get_waybill_preview).parameters["user"].default.dependency
+    with pytest.raises(HTTPException) as e:
+        asyncio.run(dep(current_user={"id": 1, "permissions": ["view_calculator"]}))
+    assert e.value.status_code == 403

@@ -43,6 +43,10 @@ with its own permission.)*
   "Way Bill SD/Branch Names" (table `Waybill_Branches`, managed like Rate Cart Locations with
   the add/edit/delete_reference permissions). "Auto" uses the short code from the
   destination warehouse.
+- **Preview before download:** the page shows the Way Bill as it will be filled (SD/Branch
+  Name, Total Ton, Date, brand lines in two columns of 20, Total Carton), refreshed shortly
+  after the Doc Nums or SD/Branch Name change. It comes from `GET /waybill/preview`, which
+  reads the data the same way as the download, so both always match.
 - **More than 40 brands** (the form's 2 × 20 lines): the download is refused with a
   message asking to split the Doc Nums. Unlikely in practice.
 - **Who can use it:** roles with `view_waybill` (page and endpoint). DWBI is only read.
